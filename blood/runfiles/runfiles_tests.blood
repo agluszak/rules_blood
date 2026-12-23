@@ -1,0 +1,43 @@
+namespace bazel.runfiles
+
+test "directory mode resolves paths and _repo_mapping" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/rf/_main/data")?
+        std.sys.Fs.make_dir_all("/rf/rules_blood+/data")?
+        std.sys.write_text("/rf/_repo_mapping", ",my_ws,_main\n,rules_blood,rules_blood+\n")?
+        std.sys.write_text("/rf/_main/data/hello.txt", "world")?
+
+        let rf = Runfiles.from_directory("/rf")?
+        assert rf.rlocation("my_ws/data/hello.txt")? == "/rf/_main/data/hello.txt"
+        assert rf.rlocation("rules_blood/data/info.txt")? == "/rf/rules_blood+/data/info.txt"
+        assert rf.rlocation("_main/data/hello.txt")? == "/rf/_main/data/hello.txt"
+        assert rf.rlocation("/abs/file.txt")? == "/abs/file.txt"
+    }
+}
+
+test "manifest mode resolves exact, escaped, tree-prefix, and repo-mapped entries" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/tmp")?
+        std.sys.write_text("/tmp/repo_map", ",ext_alias,canonical_repo+\n")?
+        let manifest_text = "_repo_mapping /tmp/repo_map\n_main/a.txt /real/a.txt\ncanonical_repo+/dir /real/tree\n _main/with\\sspace.txt /real/with\\sspace.txt\n"
+        std.sys.write_text("/tmp/runfiles.manifest", manifest_text)?
+
+        let rf = Runfiles.from_manifest_file("/tmp/runfiles.manifest")?
+        assert rf.rlocation("_main/a.txt")? == "/real/a.txt"
+        assert rf.rlocation("ext_alias/dir/sub/file.txt")? == "/real/tree/sub/file.txt"
+        assert rf.rlocation("_main/with space.txt")? == "/real/with space.txt"
+    }
+}
+
+test "rejects empty and parent-traversal paths" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/rf")?
+        let rf = Runfiles.from_directory("/rf")?
+
+        let bad_empty = try { let _ = rf.rlocation("")?; false } catch { RunfilesError.InvalidPath { .. } => true, RunfilesError.NotFound { .. } => false, RunfilesError.Io { .. } => false }
+        assert bad_empty
+
+        let bad_dotdot = try { let _ = rf.rlocation("_main/../secret")?; false } catch { RunfilesError.InvalidPath { .. } => true, RunfilesError.NotFound { .. } => false, RunfilesError.Io { .. } => false }
+        assert bad_dotdot
+    }
+}

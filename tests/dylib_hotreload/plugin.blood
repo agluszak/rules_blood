@@ -1,0 +1,33 @@
+namespace plug;
+
+@repr(C)
+pub struct State {
+    pub count: u64,
+}
+
+@export("plug_add")
+pub fn plug_add(a: u64, b: u64) -> u64 {
+    a + b
+}
+
+@export("plug_arena")
+pub fn plug_arena(n: u64) -> u64 {
+    provide { Arena } {
+        let s: str = ""
+        for _ in 0u64..n {
+            s.push("x")
+        }
+        s.len()
+    }
+}
+
+@export("plug_tid")
+pub fn plug_tid() -> u64 {
+    std.perf.thread_id()
+}
+
+pub fn main() {
+    let _ = plug_add(1u64, 2u64)
+    let _ = plug_arena(4u64)
+    let _ = plug_tid()
+}

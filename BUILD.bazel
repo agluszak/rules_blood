@@ -1,0 +1,81 @@
+"""Root package for rules_blood."""
+
+exports_files([
+    ".bazelversion",
+    "LICENSE",
+    "MODULE.bazel",
+    "README.md",
+])
+
+filegroup(
+    name = "all_files",
+    srcs = [
+        ".bazelversion",
+        "BUILD.bazel",
+        "LICENSE",
+        "MODULE.bazel",
+        "README.md",
+        "//blood:all_files",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "gazelle_files",
+    srcs = glob(
+        ["gazelle/**"],
+        exclude = [
+            "gazelle/bazel-*",
+            "gazelle/bazel-*/**",
+        ],
+    ),
+    visibility = ["//tests/integration:__pkg__"],
+)
+
+filegroup(
+    name = "e2e_smoke_files",
+    srcs = glob(
+        ["e2e/smoke/**"],
+        exclude = [
+            "e2e/smoke/bazel-*",
+            "e2e/smoke/bazel-*/**",
+        ],
+    ),
+    visibility = ["//tests/integration:__pkg__"],
+)
+
+filegroup(
+    name = "e2e_llvm_toolchain_files",
+    srcs = glob(
+        ["e2e/llvm_toolchain/**"],
+        exclude = [
+            "e2e/llvm_toolchain/bazel-*",
+            "e2e/llvm_toolchain/bazel-*/**",
+        ],
+    ),
+    visibility = ["//tests/integration:__pkg__"],
+)
+
+filegroup(
+    name = "e2e_gazelle_files",
+    srcs = glob(
+        ["e2e/gazelle/**"],
+        exclude = [
+            "e2e/gazelle/bazel-*",
+            "e2e/gazelle/bazel-*/**",
+        ],
+    ),
+    visibility = ["//tests/integration:__pkg__"],
+)
+
+filegroup(
+    name = "e2e_cli_matrix_files",
+    srcs = glob(
+        ["e2e/cli_matrix/**"],
+        exclude = [
+            "e2e/cli_matrix/bazel-*",
+            "e2e/cli_matrix/bazel-*/**",
+        ],
+    ),
+    visibility = ["//tests/integration:__pkg__"],
+)

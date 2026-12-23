@@ -1,0 +1,5 @@
+namespace smoke_math;
+
+test "add_scaled doubles sum" {
+    assert add_scaled(10, 11) == 42
+}

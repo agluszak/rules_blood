@@ -1,0 +1,33 @@
+"""Bazel runfiles lookup library for Blood targets."""
+
+load("//blood:defs.bzl", "blood_library", "blood_lint_test", "blood_test")
+
+blood_library(
+    name = "runfiles",
+    package_name = "bazel.runfiles",
+    srcs = ["runfiles.blood"],
+    caps = [
+        "Env",
+        "Fs",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+blood_test(
+    name = "runfiles_test",
+    size = "small",
+    srcs = ["runfiles_tests.blood"],
+    lib = ":runfiles",
+)
+
+blood_lint_test(
+    name = "runfiles_lint_test",
+    size = "small",
+    target = ":runfiles",
+)
+
+filegroup(
+    name = "all_files",
+    srcs = glob(["*"]),
+    visibility = ["//blood:__pkg__"],
+)

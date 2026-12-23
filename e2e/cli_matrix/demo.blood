@@ -1,0 +1,30 @@
+namespace cli_demo
+
+pub fn square(x: u64) -> u64 {
+    x * x
+}
+
+pub fn bench_square(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(square(9u64))
+    }
+    acc
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let v = square(6u64)
+    std.sys.Stdio.write_out("SQUARE=$v\n")?
+}
+
+test "square 1" {
+    assert square(3u64) == 9u64
+}
+
+test "square 2" {
+    assert square(4u64) == 16u64
+}
+
+test "square 3" {
+    assert square(5u64) == 25u64
+}

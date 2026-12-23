@@ -1,0 +1,74 @@
+"""Stardoc API documentation generation and freshness diff tests.
+
+All `@stardoc` loads live exclusively in this package so downstream consumers
+never pay for or evaluate Stardoc.
+
+Usage:
+    bazelisk run //docs:update   # regenerate committed docs/*.md files
+    bazelisk test //docs:all     # verify committed docs match Stardoc output
+"""
+
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load(":docs.bzl", "stardoc_with_diff_test")
+
+_TARGET_COMPATIBLE_WITH = select({
+    "@platforms//os:windows": ["@platforms//:incompatible"],
+    "//conditions:default": [],
+})
+
+_DOCS = [
+    (
+        "rules",
+        "//blood:defs.bzl",
+        ["//blood:defs"],
+    ),
+    (
+        "providers",
+        "//blood:providers.bzl",
+        ["//blood:providers"],
+    ),
+    (
+        "toolchains",
+        "//blood:toolchain.bzl",
+        ["//blood:toolchain"],
+    ),
+    (
+        "host_toolchain",
+        "//blood:host_toolchain.bzl",
+        ["//blood:host_toolchain"],
+    ),
+    (
+        "extensions",
+        "//blood:extensions.bzl",
+        ["//blood:extensions"],
+    ),
+    (
+        "packages",
+        "//blood:packages.bzl",
+        ["//blood:packages"],
+    ),
+]
+
+[
+    stardoc_with_diff_test(
+        name = name,
+        input = input,
+        target_compatible_with = _TARGET_COMPATIBLE_WITH,
+        deps = deps,
+    )
+    for name, input, deps in _DOCS
+]
+
+sh_binary(
+    name = "update",
+    srcs = ["update_docs.sh"],
+    args = [
+        "{}=$(rootpath :{}_gen)".format(name, name)
+        for name, _, _ in _DOCS
+    ],
+    data = [
+        ":{}_gen".format(name)
+        for name, _, _ in _DOCS
+    ],
+    target_compatible_with = _TARGET_COMPATIBLE_WITH,
+)

@@ -1,0 +1,25 @@
+namespace app
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, csv.Error } {
+    let data = std.bytes.of_str("a,b\n1,2\n")
+    let opts = csv.Options.rfc4180()
+    let cur = csv.Cursor.new(0, 1)
+    let rec = csv.OwnedRecord.new()
+    let rows: u64 = 0u64
+    while cur.next_record(data, opts, mut rec)? is .Some(_) {
+        rows += 1u64
+    }
+    let v = calc.triple(14i64)
+    assert rows == 2u64
+    assert v == 42i64
+    std.sys.Stdio.write_out("GAZELLE_APP_OK=$v\n")?
+}
+
+test "app integrates calc and csv" {
+    assert calc.triple(5i64) == 15i64
+    let data = std.bytes.of_str("x,y\n")
+    let opts = csv.Options.rfc4180()
+    let cur = csv.Cursor.new(0, 1)
+    let rec = csv.OwnedRecord.new()
+    assert cur.next_record(data, opts, mut rec)? is .Some(_)
+}

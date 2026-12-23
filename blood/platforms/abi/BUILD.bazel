@@ -1,0 +1,44 @@
+"""ABI constraint setting and values for Blood target platforms."""
+
+package(default_visibility = ["//visibility:public"])
+
+constraint_setting(
+    name = "abi",
+    default_constraint_value = ":default",
+)
+
+constraint_value(
+    name = "default",
+    constraint_setting = ":abi",
+)
+
+constraint_value(
+    name = "gnu",
+    constraint_setting = ":abi",
+)
+
+constraint_value(
+    name = "musl",
+    constraint_setting = ":abi",
+)
+
+constraint_value(
+    name = "msvc",
+    constraint_setting = ":abi",
+)
+
+constraint_value(
+    name = "wasip1",
+    constraint_setting = ":abi",
+)
+
+constraint_value(
+    name = "none",
+    constraint_setting = ":abi",
+)
+
+filegroup(
+    name = "all_files",
+    srcs = glob(["*"]),
+    visibility = ["//blood/platforms:__pkg__"],
+)

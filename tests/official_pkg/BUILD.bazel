@@ -1,0 +1,45 @@
+"""End-to-end tests for `@blood_packages` official packages and `package.lock` imports."""
+
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//blood:defs.bzl", "blood_test")
+
+exports_files(["package.lock"])
+
+blood_test(
+    name = "official_pkg_test",
+    package_name = "official_pkg_demo",
+    size = "small",
+    srcs = ["demo_tests.blood"],
+    deps = [
+        "@blood_packages//:csv",
+        "@blood_packages//:toml",
+    ],
+)
+
+blood_test(
+    name = "locked_pkg_test",
+    package_name = "locked_csv_demo",
+    size = "small",
+    srcs = ["locked_tests.blood"],
+    deps = [
+        "@blood_locked_test_deps//:csv",
+    ],
+)
+
+blood_test(
+    name = "pty_pkg_test",
+    package_name = "pty_pkg_demo",
+    size = "small",
+    srcs = ["pty_tests.blood"],
+    deps = [
+        "@blood_packages//:pty",
+    ],
+)
+
+sh_test(
+    name = "blake3_verifier_test",
+    size = "small",
+    srcs = ["verify_blake3.sh"],
+    args = ["$(location //blood/private/repo:verify_pkg_tree_hash.py)"],
+    data = ["//blood/private/repo:verify_pkg_tree_hash.py"],
+)

@@ -1,0 +1,16 @@
+{
+  "homepage": "https://github.com/agluszak/rules_blood",
+  "maintainers": [
+    {
+      "name": "Andrzej Głuszak",
+      "email": "gluszak.andrzej@gmail.com",
+      "github": "agluszak",
+      "github_user_id": 1674445
+    }
+  ],
+  "repository": [
+    "github:agluszak/rules_blood"
+  ],
+  "versions": [],
+  "yanked_versions": {}
+}

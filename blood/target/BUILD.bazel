@@ -1,0 +1,292 @@
+"""Blood target toolchain type and default target definitions."""
+
+load("//blood:toolchain.bzl", "blood_target_toolchain")
+load("//blood/private:resolved_target_toolchain.bzl", "resolved_target_toolchain")
+
+toolchain_type(
+    name = "toolchain_type",
+    visibility = ["//visibility:public"],
+)
+
+resolved_target_toolchain(
+    name = "resolved_toolchain",
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
+)
+
+# Linux x86_64
+blood_target_toolchain(
+    name = "x86_64-linux-gnu",
+    abi = "gnu",
+    cpu = "x86_64",
+    os = "linux",
+    shared_lib_ext = ".so",
+    triple = "x86_64-unknown-linux-gnu",
+)
+
+toolchain(
+    name = "x86_64-linux-default_toolchain",
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+        "//blood/platforms/abi:default",
+    ],
+    toolchain = ":x86_64-linux-gnu",
+    toolchain_type = ":toolchain_type",
+)
+
+toolchain(
+    name = "x86_64-linux-gnu_toolchain",
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+        "//blood/platforms/abi:gnu",
+    ],
+    toolchain = ":x86_64-linux-gnu",
+    toolchain_type = ":toolchain_type",
+)
+
+blood_target_toolchain(
+    name = "x86_64-linux-musl",
+    abi = "musl",
+    cpu = "x86_64",
+    os = "linux",
+    shared_lib_ext = ".so",
+    triple = "x86_64-unknown-linux-musl",
+)
+
+toolchain(
+    name = "x86_64-linux-musl_toolchain",
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+        "//blood/platforms/abi:musl",
+    ],
+    toolchain = ":x86_64-linux-musl",
+    toolchain_type = ":toolchain_type",
+)
+
+# Linux aarch64
+blood_target_toolchain(
+    name = "aarch64-linux-gnu",
+    abi = "gnu",
+    cpu = "aarch64",
+    os = "linux",
+    shared_lib_ext = ".so",
+    triple = "aarch64-unknown-linux-gnu",
+)
+
+toolchain(
+    name = "aarch64-linux-default_toolchain",
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+        "//blood/platforms/abi:default",
+    ],
+    toolchain = ":aarch64-linux-gnu",
+    toolchain_type = ":toolchain_type",
+)
+
+toolchain(
+    name = "aarch64-linux-gnu_toolchain",
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+        "//blood/platforms/abi:gnu",
+    ],
+    toolchain = ":aarch64-linux-gnu",
+    toolchain_type = ":toolchain_type",
+)
+
+blood_target_toolchain(
+    name = "aarch64-linux-musl",
+    abi = "musl",
+    cpu = "aarch64",
+    os = "linux",
+    shared_lib_ext = ".so",
+    triple = "aarch64-unknown-linux-musl",
+)
+
+toolchain(
+    name = "aarch64-linux-musl_toolchain",
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+        "//blood/platforms/abi:musl",
+    ],
+    toolchain = ":aarch64-linux-musl",
+    toolchain_type = ":toolchain_type",
+)
+
+# macOS arm64 & x86_64
+blood_target_toolchain(
+    name = "aarch64-macos",
+    cpu = "aarch64",
+    os = "macos",
+    shared_lib_ext = ".dylib",
+    triple = "aarch64-apple-darwin",
+)
+
+toolchain(
+    name = "aarch64-macos_toolchain",
+    target_compatible_with = [
+        "@platforms//os:macos",
+        "@platforms//cpu:aarch64",
+    ],
+    toolchain = ":aarch64-macos",
+    toolchain_type = ":toolchain_type",
+)
+
+blood_target_toolchain(
+    name = "x86_64-macos",
+    cpu = "x86_64",
+    os = "macos",
+    shared_lib_ext = ".dylib",
+    supports_staticlib = False,
+    triple = "x86_64-apple-darwin",
+)
+
+toolchain(
+    name = "x86_64-macos_toolchain",
+    target_compatible_with = [
+        "@platforms//os:macos",
+        "@platforms//cpu:x86_64",
+    ],
+    toolchain = ":x86_64-macos",
+    toolchain_type = ":toolchain_type",
+)
+
+# Windows x86_64 & arm64 (experimental in Blood 0.x)
+blood_target_toolchain(
+    name = "x86_64-windows-msvc",
+    abi = "msvc",
+    cpu = "x86_64",
+    exe_ext = ".exe",
+    os = "windows",
+    shared_lib_ext = ".dll",
+    shared_lib_prefix = "",
+    supports_staticlib = False,
+    triple = "x86_64-pc-windows-msvc",
+)
+
+toolchain(
+    name = "x86_64-windows-msvc_toolchain",
+    target_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+    toolchain = ":x86_64-windows-msvc",
+    toolchain_type = ":toolchain_type",
+)
+
+blood_target_toolchain(
+    name = "aarch64-windows-msvc",
+    abi = "msvc",
+    cpu = "aarch64",
+    exe_ext = ".exe",
+    os = "windows",
+    shared_lib_ext = ".dll",
+    shared_lib_prefix = "",
+    supports_staticlib = False,
+    triple = "aarch64-pc-windows-msvc",
+)
+
+toolchain(
+    name = "aarch64-windows-msvc_toolchain",
+    target_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:aarch64",
+    ],
+    toolchain = ":aarch64-windows-msvc",
+    toolchain_type = ":toolchain_type",
+)
+
+# WebAssembly (wasm32-unknown-unknown & wasm32-wasip1)
+blood_target_toolchain(
+    name = "wasm32-unknown",
+    abi = "unknown",
+    cpu = "wasm32",
+    exe_ext = ".wasm",
+    os = "wasm",
+    shared_lib_ext = ".wasm",
+    shared_lib_prefix = "",
+    supports_staticlib = False,
+    triple = "wasm32-unknown-unknown",
+)
+
+toolchain(
+    name = "wasm32-unknown_toolchain",
+    target_compatible_with = [
+        "@platforms//os:none",
+        "@platforms//cpu:wasm32",
+    ],
+    toolchain = ":wasm32-unknown",
+    toolchain_type = ":toolchain_type",
+)
+
+blood_target_toolchain(
+    name = "wasm32-wasip1",
+    abi = "wasip1",
+    cpu = "wasm32",
+    exe_ext = ".wasm",
+    os = "wasm",
+    shared_lib_ext = ".wasm",
+    shared_lib_prefix = "",
+    supports_staticlib = False,
+    triple = "wasm32-wasip1",
+)
+
+toolchain(
+    name = "wasm32-wasip1_toolchain",
+    target_compatible_with = [
+        "@platforms//os:wasi",
+        "@platforms//cpu:wasm32",
+    ],
+    toolchain = ":wasm32-wasip1",
+    toolchain_type = ":toolchain_type",
+)
+
+# Android arm64
+blood_target_toolchain(
+    name = "aarch64-android",
+    cpu = "aarch64",
+    os = "android",
+    shared_lib_ext = ".so",
+    supports_staticlib = False,
+    triple = "aarch64-unknown-linux-android28",
+)
+
+toolchain(
+    name = "aarch64-android_toolchain",
+    target_compatible_with = [
+        "@platforms//os:android",
+        "@platforms//cpu:aarch64",
+    ],
+    toolchain = ":aarch64-android",
+    toolchain_type = ":toolchain_type",
+)
+
+# iOS arm64 (staticlib / ir)
+blood_target_toolchain(
+    name = "aarch64-ios",
+    cpu = "aarch64",
+    os = "ios",
+    shared_lib_ext = ".dylib",
+    triple = "arm64-apple-ios17.0",
+)
+
+toolchain(
+    name = "aarch64-ios_toolchain",
+    target_compatible_with = [
+        "@platforms//os:ios",
+        "@platforms//cpu:aarch64",
+    ],
+    toolchain = ":aarch64-ios",
+    toolchain_type = ":toolchain_type",
+)
+
+filegroup(
+    name = "all_files",
+    srcs = glob(["*"]),
+    visibility = ["//blood:__pkg__"],
+)

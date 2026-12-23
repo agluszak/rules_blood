@@ -1,0 +1,16 @@
+namespace data_env
+
+test "reads env and data file via bazel.runfiles" {
+    provide { std.sys.Host } {
+        let prefix = std.sys.Env.var("BLOOD_TEST_PREFIX") ?? ""
+        assert prefix == "bazel-ok"
+
+        let rf = bazel.runfiles.Runfiles.create()?
+        let rel = std.sys.Env.var("DATA_RLOC") ?? ""
+        assert rel != ""
+
+        let path = rf.rlocation(rel)?
+        let content = std.sys.Fs.read_text(path)?
+        assert content.trim() == "hello-from-runfiles"
+    }
+}

@@ -1,0 +1,5 @@
+namespace smoke_math;
+
+pub fn add_scaled(a: i64, b: i64) -> i64 {
+    (a + b) * 2
+}

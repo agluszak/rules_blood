@@ -1,0 +1,624 @@
+/// Bazel JSON multiplex persistent worker (and standalone pure-Blood action runner)
+/// for Blood build, check, and lint actions.
+///
+/// Supports both:
+/// 1. `--persistent_worker`: Bazel JSON protocol with `requestId`, concurrent
+///    multiplex execution via `std.tasks.PoolTasks`, per-worker-slot warm `$HOME`
+///    + `--db` caches, and `cancel` handling.
+/// 2. One-shot CLI / `@paramfile` invocation (zero `/bin/sh` dependency).
+namespace rules_blood.worker
+
+pub struct WorkerActionArgs {
+    pub blood: str = ""
+    pub std_store: str = ""
+    pub manifest: str = ""
+    pub out: str = ""
+    pub header_out: str = ""
+    pub marker_out: str = ""
+    pub pgo_profile: str = ""
+    pub is_ir: bool = false
+    pub cc: str = ""
+    pub wasm_ld: str = ""
+    pub ld: str = ""
+    pub cpu: str = ""
+    pub musl_sysroot: str = ""
+    pub worker_key: str = "default"
+    pub blood_args: Vec<str> = []
+}
+
+pub struct ParsedWorkRequest {
+    pub args: Vec<str>
+    pub request_id: i64
+    pub cancel: bool
+}
+
+pub struct ExecOutcome {
+    pub exit_code: i64
+    pub output: str
+}
+
+/// Parse action arguments (identical flag grammar to `blood_action.sh` plus `--worker-key`).
+pub fn parse_action_args(args: Vec<str>) -> Result<WorkerActionArgs, str> {
+    let parsed = WorkerActionArgs {}
+    let i: u64 = 0
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--" {
+            for j in (i + 1)..args.len() {
+                parsed.blood_args.push(args[j].clone())
+            }
+            break
+        } else if tok == "--is-ir" {
+            parsed.is_ir = true
+            i += 1
+        } else if tok == "--blood" || tok == "--std-store" || tok == "--manifest" ||
+                  tok == "--out" || tok == "--header-out" || tok == "--marker-out" ||
+                  tok == "--pgo-profile" || tok == "--cc" || tok == "--wasm-ld" || tok == "--ld" ||
+                  tok == "--cpu" || tok == "--musl-sysroot" || tok == "--worker-key" {
+            if i + 1 >= args.len() {
+                return .Err("missing value for $tok")
+            }
+            let val = args[i + 1].clone()
+            if tok == "--blood" { parsed.blood = val }
+            else if tok == "--std-store" { parsed.std_store = val }
+            else if tok == "--manifest" { parsed.manifest = val }
+            else if tok == "--out" { parsed.out = val }
+            else if tok == "--header-out" { parsed.header_out = val }
+            else if tok == "--marker-out" { parsed.marker_out = val }
+            else if tok == "--pgo-profile" { parsed.pgo_profile = val }
+            else if tok == "--cc" { parsed.cc = val }
+            else if tok == "--wasm-ld" { parsed.wasm_ld = val }
+            else if tok == "--ld" { parsed.ld = val }
+            else if tok == "--cpu" { parsed.cpu = val }
+            else if tok == "--musl-sysroot" { parsed.musl_sysroot = val }
+            else if tok == "--worker-key" { parsed.worker_key = val }
+            i += 2
+        } else {
+            return .Err("unknown worker option: $tok")
+        }
+    }
+    if parsed.blood.is_empty() { return .Err("--blood is required") }
+    if parsed.std_store.is_empty() { return .Err("--std-store is required") }
+    if parsed.manifest.is_empty() { return .Err("--manifest is required") }
+    .Ok(parsed)
+}
+
+/// Extract the next complete JSON object from `buf` starting at `start`, returning
+/// `(json_slice, next_pos)` or `.None` if incomplete.
+pub fn extract_next_json_object(buf: [u8], start: u64) -> Option<(str, u64)> {
+    let n = buf.len()
+    let pos = start
+    while pos < n {
+        let b = buf[pos]
+        if b == ' ' || b == '\t' || b == '\r' || b == '\n' {
+            pos += 1
+        } else {
+            break
+        }
+    }
+    if pos >= n || buf[pos] != '{' {
+        return .None
+    }
+
+    let obj_start = pos
+    let depth: u64 = 0
+    let in_str = false
+    let escaped = false
+    while pos < n {
+        let b = buf[pos]
+        if in_str {
+            if escaped {
+                escaped = false
+            } else if b == '\\' {
+                escaped = true
+            } else if b == '"' {
+                in_str = false
+            }
+        } else {
+            if b == '"' {
+                in_str = true
+            } else if b == '{' {
+                depth += 1
+            } else if b == '}' {
+                depth -= 1
+                if depth == 0 {
+                    let slice = buf[obj_start..(pos + 1)]
+                    let txt_opt: Option<str> = try std.text.from_utf8_slice(slice)
+                    if txt_opt is .Some(txt) {
+                        return .Some((txt, pos + 1))
+                    }
+                    return .None
+                }
+            }
+        }
+        pos += 1
+    }
+    .None
+}
+
+/// Encode a Bazel JSON `WorkResponse` line (`{"exitCode":...,"output":...,"requestId":...}\n`).
+pub fn encode_work_response(exit_code: i64, output: str, request_id: i64) -> str {
+    let out_json = std.json.encode(output)
+    "{\"exitCode\":$exit_code,\"output\":$out_json,\"requestId\":$request_id}\n"
+}
+
+/// Encode a Bazel JSON cancelled `WorkResponse` line (`wasCancelled: true`).
+pub fn encode_cancelled_response(request_id: i64) -> str {
+    "{\"exitCode\":0,\"output\":\"\",\"requestId\":$request_id,\"wasCancelled\":true}\n"
+}
+
+/// Parse a Bazel JSON `WorkRequest` into `ParsedWorkRequest { args, request_id, cancel }`.
+pub fn parse_work_request(json_text: str) -> Result<ParsedWorkRequest, str> {
+    let root = try { std.json.Value.parse(json_text)? } catch {
+        std.json.Bad { .. } => return .Err("malformed WorkRequest JSON")
+    }
+    let req_id: i64 = match root.get_view("requestId") {
+        .Some(v) => v.as_i64() ?? 0i64
+        .None => 0i64
+    }
+    let cancel = match root.get_view("cancel") {
+        .Some(v) => v.as_bool() ?? false
+        .None => false
+    }
+    let args: Vec<str> = []
+    if root.get_view("arguments") is .Some(args_val) {
+        if args_val is .List { items } {
+            for i in 0..items.len() {
+                if items.get(i).as_str() is .Some(s) {
+                    args.push(s)
+                }
+            }
+        }
+    }
+    .Ok(ParsedWorkRequest { args, request_id: req_id, cancel })
+}
+
+priv fn sanitize_key(k: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(k.len())
+    for i in 0..k.len() {
+        let b = k.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+        out.push_byte(if ok { b } else { '_' })
+    }
+    let s_opt: Option<str> = try out.to_str()
+    let s = s_opt ?? "default"
+    if s.is_empty() { "default" } else { s }
+}
+
+priv fn abs_path(execroot: str, p: str) -> str {
+    if p.is_empty() || p.starts_with("/") || p.starts_with("\\\\") { return p.clone() }
+    if p.len() >= 3 && p.byte(1) == ':' && (p.byte(2) == '/' || p.byte(2) == '\\') {
+        return p.clone()
+    }
+    std.path.join(execroot, p)
+}
+
+priv fn ensure_parent_dir(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent_opt: Option<str> = try std.path.parent(path)
+    if parent_opt is .Some(parent) {
+        if !parent.is_empty() && parent != "." {
+            std.sys.Fs.make_dir_all(parent)?
+        }
+    }
+}
+
+priv fn bytes_equal(a: Vec<u8>, b: Vec<u8>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+priv fn sync_workspace_files(execroot: str, manifest_abs: str, ws_dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let manifest_text = std.sys.Fs.read_text(manifest_abs)?
+    let wanted = Set.new<str>()
+    let pairs: Vec<(str, str)> = []
+
+    for raw_line in manifest_text.lines() {
+        let line = if raw_line.ends_with("\r") { raw_line[0..raw_line.len() - 1].clone() } else { raw_line.clone() }
+        if line.is_empty() { continue }
+        let tab_opt: Option<u64> = try line.find("\t")
+        if tab_opt is .Some(idx) {
+            let src = line[0..idx].clone()
+            let dst = line[idx + 1..line.len()].clone()
+            let _ = wanted.insert(dst.clone())
+            pairs.push((move src, move dst))
+        }
+    }
+
+    // Remove stale files from previous runs of this worker slot, then sync desired files.
+    let exists_ws: Option<bool> = try std.sys.Fs.exists(ws_dir)
+    if exists_ws ?? false {
+        prune_stale_files(ws_dir, "", wanted)?
+    }
+    std.sys.Fs.make_dir_all(ws_dir)?
+
+    for (src, dst) in pairs {
+        let src_abs = abs_path(execroot, src)
+        let dst_abs = std.path.join(ws_dir, dst)
+        ensure_parent_dir(dst_abs)?
+        let new_bytes = std.sys.Fs.read(src_abs)?
+        // Skip overwriting identical bytes so Blood's stat cache sees unchanged mtimes.
+        let same = match (try std.sys.Fs.read(dst_abs)) {
+            .Ok(old_bytes) => bytes_equal(old_bytes, new_bytes)
+            .Err(_) => false
+        }
+        if !same {
+            std.sys.Fs.write(dst_abs, new_bytes)?
+        }
+    }
+}
+
+priv fn prune_stale_files(base: str, rel: str, wanted: Set<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cur = if rel.is_empty() { base.clone() } else { std.path.join(base, rel) }
+    let entries = std.sys.Fs.list(cur)?
+    for entry in entries {
+        let child_rel = if rel.is_empty() { entry.name.clone() } else { "$rel/${entry.name}" }
+        let child_abs = std.path.join(base, child_rel)
+        let st_opt: Option<std.sys.Stat> = try std.sys.Fs.stat(child_abs)
+        if st_opt is .Some(st) {
+            if st.kind is .Dir {
+                prune_stale_files(base, child_rel, wanted)?
+            } else if !wanted.contains(child_rel) {
+                std.sys.Fs.remove(child_abs)?
+            }
+        }
+    }
+}
+
+priv fn is_lld_path(p: str) -> bool {
+    let base = match (try std.path.file_name(p)) {
+        .Ok(b) => b
+        .Err(_) => p.clone()
+    }
+    base == "ld.lld" || base.starts_with("ld.lld-") || base == "lld" || base.starts_with("lld-")
+}
+
+priv fn setup_lld_shim(bin_dir: str, ld_abs: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(bin_dir)?
+        let l23 = std.path.join(bin_dir, "ld.lld-23")
+        let l0 = std.path.join(bin_dir, "ld.lld")
+        let ex23: Option<bool> = try std.sys.Fs.exists(l23)
+        if ex23 ?? false {
+            let rm23: Option<()> = try std.sys.Fs.remove(l23)
+            let _ = rm23
+        }
+        let ex0: Option<bool> = try std.sys.Fs.exists(l0)
+        if ex0 ?? false {
+            let rm0: Option<()> = try std.sys.Fs.remove(l0)
+            let _ = rm0
+        }
+        std.sys.Fs.symlink(ld_abs, l23)?
+        std.sys.Fs.symlink(ld_abs, l0)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+priv fn exit_to_i64(exit: std.sys.Exit) -> i64 {
+    match exit {
+        .Code { code } => code.to_i64()
+        .Signal { number } => 128i64 + number.to_i64()
+        .Unknown => 1i64
+    }
+}
+
+priv fn execute_action(execroot: str, lane_root: str, path_env: str, raw_args: Vec<str>) -> ExecOutcome needs { std.sys.Fs, std.sys.Process } {
+    let parsed = match parse_action_args(raw_args) {
+        .Ok(p) => p
+        .Err(msg) => return ExecOutcome { exit_code: 2i64, output: "rules_blood worker: $msg\n" }
+    }
+
+    let slot_key = sanitize_key(parsed.worker_key)
+    let home_dir = std.path.join(lane_root, "home")
+    let xdg_cache = std.path.join(lane_root, "xdg_cache")
+    let xdg_state = std.path.join(lane_root, "xdg_state")
+    let tmp_dir = std.path.join(lane_root, "tmp")
+    let slot_dir = std.path.join(std.path.join(lane_root, "slots"), slot_key)
+    let ws_dir = std.path.join(slot_dir, "ws")
+    let db_dir = std.path.join(slot_dir, "db")
+
+    let prep_err = try {
+        std.sys.Fs.make_dir_all(home_dir)?
+        std.sys.Fs.make_dir_all(xdg_cache)?
+        std.sys.Fs.make_dir_all(xdg_state)?
+        std.sys.Fs.make_dir_all(tmp_dir)?
+        std.sys.Fs.make_dir_all(db_dir)?
+        let manifest_abs = abs_path(execroot, parsed.manifest)
+        sync_workspace_files(execroot, manifest_abs, ws_dir)?
+        if !parsed.out.is_empty() {
+            let out_abs = abs_path(execroot, parsed.out)
+            ensure_parent_dir(out_abs)?
+            if parsed.is_ir {
+                let exists_ir: Option<bool> = try std.sys.Fs.exists(out_abs)
+                if exists_ir ?? false {
+                    std.sys.Fs.remove_tree(out_abs)?
+                }
+            }
+        }
+        if !parsed.header_out.is_empty() {
+            ensure_parent_dir(abs_path(execroot, parsed.header_out))?
+        }
+        if !parsed.marker_out.is_empty() {
+            ensure_parent_dir(abs_path(execroot, parsed.marker_out))?
+        }
+        ""
+    } catch {
+        std.sys.IoError { kind, .. } => "rules_blood worker: staging error: ${kind.message()}\n"
+        std.Malformed { .. } => "rules_blood worker: invalid UTF-8 in staging manifest\n"
+    }
+    if !prep_err.is_empty() {
+        return ExecOutcome { exit_code: 1i64, output: prep_err }
+    }
+
+    let blood_abs = abs_path(execroot, parsed.blood)
+    let std_store_abs = abs_path(execroot, parsed.std_store)
+    let cmd = std.sys.command(blood_abs)
+    std.sys.arg(mut cmd, "--db")
+    std.sys.arg(mut cmd, db_dir)
+    for a in parsed.blood_args {
+        std.sys.arg(mut cmd, a)
+    }
+    if !parsed.pgo_profile.is_empty() {
+        std.sys.arg(mut cmd, "--pgo=use=${abs_path(execroot, parsed.pgo_profile)}")
+    }
+    if !parsed.header_out.is_empty() {
+        std.sys.arg(mut cmd, "--emit-header")
+        std.sys.arg(mut cmd, abs_path(execroot, parsed.header_out))
+    }
+    if !parsed.out.is_empty() {
+        std.sys.arg(mut cmd, "-o")
+        std.sys.arg(mut cmd, abs_path(execroot, parsed.out))
+    }
+    std.sys.in_dir(mut cmd, ws_dir)
+
+    let eff_path = path_env.clone()
+    let env_entries: Vec<str> = [
+        "HOME=$home_dir",
+        "XDG_CACHE_HOME=$xdg_cache",
+        "XDG_STATE_HOME=$xdg_state",
+        "TMPDIR=$tmp_dir",
+        "BLOOD_TOOLCHAIN=local",
+        "BLOOD_TOOLCHAIN_AUTO=0",
+        "BLOOD_OFFLINE=1",
+        "BLOOD_CALLS=off",
+        "BLOOD_STD_STORE=$std_store_abs",
+    ]
+    if !parsed.cc.is_empty() {
+        let cc_abs = abs_path(execroot, parsed.cc)
+        env_entries.push("BLOOD_CC=$cc_abs")
+        let cc_dir: Option<str> = try std.path.parent(cc_abs)
+        if cc_dir is .Some(d) {
+            if !d.is_empty() { eff_path = "$d:$eff_path" }
+        }
+    }
+    if !parsed.wasm_ld.is_empty() {
+        let wld_abs = abs_path(execroot, parsed.wasm_ld)
+        env_entries.push("BLOOD_WASM_LD=$wld_abs")
+        let wld_dir: Option<str> = try std.path.parent(wld_abs)
+        if wld_dir is .Some(d) {
+            if !d.is_empty() { eff_path = "$d:$eff_path" }
+        }
+    }
+    if !parsed.ld.is_empty() {
+        let ld_abs = abs_path(execroot, parsed.ld)
+        env_entries.push("BLOOD_LD=$ld_abs")
+        let ld_dir: Option<str> = try std.path.parent(ld_abs)
+        if ld_dir is .Some(d) {
+            if !d.is_empty() { eff_path = "$d:$eff_path" }
+        }
+        if is_lld_path(ld_abs) {
+            let bin_dir = std.path.join(lane_root, "bin")
+            if setup_lld_shim(bin_dir, ld_abs) {
+                eff_path = "$bin_dir:$eff_path"
+                env_entries.push("COMPILER_PATH=$bin_dir")
+            }
+        }
+    }
+    env_entries.push("PATH=$eff_path")
+    if !parsed.cpu.is_empty() {
+        env_entries.push("BLOOD_CPU=${parsed.cpu}")
+    }
+    if !parsed.musl_sysroot.is_empty() {
+        env_entries.push("BLOOD_MUSL_SYSROOT=${abs_path(execroot, parsed.musl_sysroot)}")
+    }
+    cmd.env = .Some(env_entries)
+
+    let out = try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { kind, .. } => return ExecOutcome { exit_code: 1i64, output: "rules_blood worker: failed to spawn blood: ${kind.message()}\n" }
+    }
+    let code = exit_to_i64(out.status)
+    if code != 0i64 {
+        let combined = "${out.stdout}${out.stderr}"
+        return ExecOutcome { exit_code: code, output: combined }
+    }
+
+    if !parsed.marker_out.is_empty() {
+        let marker_abs = abs_path(execroot, parsed.marker_out)
+        let write_err = try {
+            std.sys.write_text(marker_abs, "ok\n")?
+            ""
+        } catch {
+            std.sys.IoError { kind, .. } => "rules_blood worker: failed to write marker: ${kind.message()}\n"
+        }
+        if !write_err.is_empty() {
+            return ExecOutcome { exit_code: 1i64, output: write_err }
+        }
+    }
+
+    ExecOutcome { exit_code: 0i64, output: "" }
+}
+
+priv fn expand_param_file(args: Vec<str>) -> Result<Vec<str>, str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for arg in args {
+        if arg.starts_with("@") && arg.len() > 1 {
+            let pfile = arg[1..arg.len()].clone()
+            let text = try { std.sys.Fs.read_text(pfile)? } catch {
+                std.sys.IoError { kind, .. } => return .Err("failed to read param file '$pfile': ${kind.message()}")
+                std.Malformed { .. } => return .Err("invalid UTF-8 in param file '$pfile'")
+            }
+            for raw_line in text.lines() {
+                let line = if raw_line.ends_with("\r") { raw_line[0..raw_line.len() - 1].clone() } else { raw_line.clone() }
+                if !line.is_empty() {
+                    out.push(line)
+                }
+            }
+        } else {
+            out.push(arg.clone())
+        }
+    }
+    .Ok(out)
+}
+
+priv fn write_response_locked(stdout_lock: view std.sync.Mutex<()>, resp: str) -> bool needs { std.sys.Stdio } {
+    stdout_lock.with { mut _guard =>
+        try {
+            std.sys.Stdio.write_out(resp)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+    }
+}
+
+priv fn worker_lane_loop(
+        lane_id: u64,
+        execroot: str,
+        worker_root: str,
+        path_env: str,
+        req_ch: std.sync.Channel<ParsedWorkRequest>,
+        stdout_lock: view std.sync.Mutex<()>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    let lane_root = std.path.join(worker_root, "lane_$lane_id")
+    while true {
+        let req_opt = try { Option<ParsedWorkRequest>.Some(req_ch.recv()?) } catch {
+            std.sync.ChannelClosed {} => Option<ParsedWorkRequest>.None
+        }
+        let .Some(req) = req_opt else { break }
+        let resp = if req.cancel {
+            encode_cancelled_response(req.request_id)
+        } else {
+            let outcome = execute_action(execroot, lane_root, path_env, req.args)
+            encode_work_response(outcome.exit_code, outcome.output, req.request_id)
+        }
+        if !write_response_locked(stdout_lock, resp) {
+            break
+        }
+    }
+}
+
+priv fn run_multiplex_loop(execroot: str, worker_root: str, path_env: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    let req_ch = std.sync.Channel.new<ParsedWorkRequest>(0u64)
+    let stdout_lock = std.sync.Mutex.new<()>(())
+
+    let reader_status: u8 = 0u8
+    scope {
+        let w0 = fork { worker_lane_loop(0u64, execroot.clone(), worker_root.clone(), path_env.clone(), req_ch, stdout_lock) }
+        let w1 = fork { worker_lane_loop(1u64, execroot.clone(), worker_root.clone(), path_env.clone(), req_ch, stdout_lock) }
+        let w2 = fork { worker_lane_loop(2u64, execroot.clone(), worker_root.clone(), path_env.clone(), req_ch, stdout_lock) }
+        let w3 = fork { worker_lane_loop(3u64, execroot.clone(), worker_root.clone(), path_env.clone(), req_ch, stdout_lock) }
+
+        let buf = std.bytes.Bytes.with_capacity(4096)
+        let cursor: u64 = 0
+        while true {
+            while true {
+                let next_opt = extract_next_json_object(buf.view_of(), cursor)
+                let .Some((json_obj, next_pos)) = next_opt else { break }
+                cursor = next_pos
+
+                match parse_work_request(json_obj) {
+                    .Ok(req) => {
+                        match req_ch.send(move req) {
+                            .Ok(_) => ()
+                            .Err(_) => {
+                                reader_status = 1u8
+                                break
+                            }
+                        }
+                    }
+                    .Err(msg) => {
+                        let resp = encode_work_response(1i64, "rules_blood worker: $msg\n", 0i64)
+                        if !write_response_locked(stdout_lock, resp) {
+                            reader_status = 1u8
+                            break
+                        }
+                    }
+                }
+            }
+            if reader_status != 0u8 { break }
+
+            if cursor > 0 {
+                let view = buf.view_of()
+                let remaining = view[cursor..view.len()]
+                let next_buf = std.bytes.Bytes.with_capacity(remaining.len() + 4096)
+                next_buf.push_bytes(remaining)
+                buf = next_buf
+                cursor = 0
+            }
+
+            let got = try { std.sys.Stdio.read_in(mut buf)? } catch {
+                std.sys.IoError { .. } => {
+                    reader_status = 1u8
+                    0u64
+                }
+            }
+            if got == 0u64 {
+                break
+            }
+        }
+
+        std.sync.Channel.close(req_ch)
+        let _ = std.tasks.Task.join_ok(move w0)
+        let _ = std.tasks.Task.join_ok(move w1)
+        let _ = std.tasks.Task.join_ok(move w2)
+        let _ = std.tasks.Task.join_ok(move w3)
+    }
+    let _ = std.sync.Mutex.into_inner(move stdout_lock)
+    std.sync.Channel.release(move req_ch)
+    reader_status
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let args = std.os.args()
+        let execroot = try { std.sys.Fs.resolve(".")? } catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("rules_blood worker: cannot resolve cwd: ${kind.message()}")
+                return 1u8
+            }
+        }
+
+        let tmp_dir = try { std.r#test.TempDir.with_prefix("rules_blood_worker_")? } catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("rules_blood worker: cannot create temp dir: ${kind.message()}")
+                return 1u8
+            }
+        }
+        let worker_root = tmp_dir.path()
+        defer {
+            std.r#test.TempDir.close_quiet(move tmp_dir)
+        }
+
+        let path_env = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+        let persistent = args.len() > 0 && args[0] == "--persistent_worker"
+        if persistent {
+            return run_multiplex_loop(execroot, worker_root, path_env)
+        }
+
+        let expanded = match expand_param_file(args) {
+            .Ok(a) => a
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("rules_blood worker: $msg")
+                return 2u8
+            }
+        }
+        let outcome = execute_action(execroot, worker_root, path_env, expanded)
+        if !outcome.output.is_empty() {
+            std.sys.Stdio.eprintln(outcome.output)
+        }
+        if outcome.exit_code == 0i64 { 0u8 } else { 1u8 }
+    }
+}

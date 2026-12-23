@@ -1,0 +1,9 @@
+namespace math
+
+test "white-box test calls priv helper" {
+    assert double_val(21) == 42
+}
+
+test "add_doubled computes 2a + b" {
+    assert add_doubled(10, 22) == 42
+}

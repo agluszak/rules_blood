@@ -1,0 +1,41 @@
+load("@rules_blood//blood:defs.bzl", "blood_bench", "blood_binary", "blood_test")
+
+blood_binary(
+    name = "demo",
+    package_name = "cli_demo",
+    srcs = ["demo.blood"],
+)
+
+blood_test(
+    name = "sharded_demo_test",
+    package_name = "cli_demo",
+    size = "small",
+    srcs = ["demo.blood"],
+    shard_count = 2,
+)
+
+blood_bench(
+    name = "demo_bench",
+    package_name = "cli_demo",
+    srcs = ["demo.blood"],
+    min_ms = 1,
+    samples = 2,
+    warmup_ms = 1,
+)
+
+blood_test(
+    name = "pty_consumer_test",
+    package_name = "pty_consumer",
+    size = "small",
+    srcs = ["pty_consumer_tests.blood"],
+    deps = ["@blood_packages//:pty"],
+)
+
+# Deliberately declares pure `caps = []` while using Stdio; integration test asserts build fails!
+blood_binary(
+    name = "bad_caps_bin",
+    package_name = "bad_caps",
+    srcs = ["bad_caps.blood"],
+    caps = [],
+    tags = ["manual"],
+)

@@ -1,0 +1,17 @@
+Lock {
+    schema_version: 1
+    deps: [
+        LockedDep {
+            name: "csv"
+            url: "https://github.com/anomalyco/blood.git"
+            version: "0.0.20"
+            rev: "refs/tags/v0.0.20"
+            commit: ""
+            hash: "blake3:0ac8ef89790701cb4db8aa0bfdb1261ddef45bae869463f17f31914fa5866203"
+            path: "pkg/csv"
+            deps: []
+            caps: []
+            allow_ffi: false
+        }
+    ]
+}

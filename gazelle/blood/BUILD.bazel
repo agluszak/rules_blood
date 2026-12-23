@@ -1,0 +1,40 @@
+"""Go Gazelle v2 language plugin for the Blood programming language."""
+
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "blood",
+    srcs = [
+        "config.go",
+        "generate.go",
+        "lang.go",
+        "parser.go",
+        "resolve.go",
+    ],
+    importpath = "github.com/agluszak/rules_blood/gazelle/blood",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@gazelle//v2/config",
+        "@gazelle//v2/label",
+        "@gazelle//v2/language",
+        "@gazelle//v2/resolve",
+        "@gazelle//v2/rule",
+    ],
+)
+
+go_test(
+    name = "blood_test",
+    size = "small",
+    srcs = [
+        "generate_test.go",
+        "parser_test.go",
+    ],
+    embed = [":blood"],
+    deps = [
+        "@gazelle//v2/config",
+        "@gazelle//v2/label",
+        "@gazelle//v2/language",
+        "@gazelle//v2/resolve",
+        "@gazelle//v2/rule",
+    ],
+)

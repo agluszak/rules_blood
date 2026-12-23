@@ -1,0 +1,17 @@
+"""Unit and analysis tests for rules_blood."""
+
+load(":analysis_test.bzl", "analysis_test_suite")
+load(":bzlmod_test.bzl", "bzlmod_test_suite")
+load(":manifest_test.bzl", "manifest_test_suite")
+load(":packages_test.bzl", "packages_test_suite")
+load(":semver_test.bzl", "semver_test_suite")
+
+semver_test_suite(name = "semver_tests")
+
+manifest_test_suite(name = "manifest_tests")
+
+bzlmod_test_suite(name = "bzlmod_tests")
+
+packages_test_suite(name = "packages_tests")
+
+analysis_test_suite(name = "analysis_tests")

@@ -1,0 +1,104 @@
+"""End-to-end tests for bidirectional C/Blood FFI and `CcInfo` interop."""
+
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load(
+    "//blood:defs.bzl",
+    "blood_binary",
+    "blood_library",
+    "blood_shared_library",
+    "blood_static_library",
+    "blood_test",
+)
+
+exports_files(["capi.blood"])
+
+# 1. C library built by rules_cc, linked into Blood via CcInfo!
+cc_library(
+    name = "native_mul",
+    srcs = ["native_mul.c"],
+)
+
+blood_library(
+    name = "ffi_math",
+    srcs = ["ffi_math.blood"],
+    ffi_symbols = ["native_mul"],
+    deps = [":native_mul"],
+)
+
+blood_test(
+    name = "ffi_math_test",
+    size = "small",
+    lib = ":ffi_math",
+)
+
+# 2. Blood binary combining inline `c_srcs` (including a CcInfo header + define) AND transitive `cc_library` dep!
+cc_library(
+    name = "stats_config",
+    hdrs = ["stats_config.h"],
+    defines = ["STATS_EXTRA_BIAS=0.0"],
+    includes = ["."],
+)
+
+blood_binary(
+    name = "stats_app",
+    srcs = ["stats_app.blood"],
+    c_srcs = ["stats.c"],
+    ffi_symbols = ["stats_*"],
+    deps = [
+        ":ffi_math",
+        ":stats_config",
+    ],
+)
+
+sh_test(
+    name = "stats_app_run_test",
+    size = "small",
+    srcs = ["verify_exit0.sh"],
+    args = ["$(rootpath :stats_app)"],
+    data = [":stats_app"],
+)
+
+blood_test(
+    name = "stats_app_test",
+    package_name = "stats_app",
+    size = "small",
+    srcs = ["stats_app.blood"],
+    c_srcs = ["stats.c"],
+    ffi_symbols = ["stats_*"],
+    deps = [
+        ":ffi_math",
+        ":stats_config",
+    ],
+)
+
+# 3. Blood static library consumed by C `cc_test` via CcInfo + generated header!
+blood_static_library(
+    name = "capi_static",
+    package_name = "capi",
+    srcs = ["capi.blood"],
+    ffi_symbols = ["blood_*"],
+)
+
+cc_test(
+    name = "static_consumer_test",
+    size = "small",
+    srcs = ["static_consumer_test.c"],
+    deps = [":capi_static"],
+)
+
+# 4. Blood shared library (cdylib) consumed by C `cc_test` via CcInfo + generated header!
+blood_shared_library(
+    name = "capi_shared",
+    package_name = "capi",
+    srcs = ["capi.blood"],
+    ffi_symbols = ["blood_*"],
+)
+
+cc_test(
+    name = "shared_consumer_test",
+    size = "small",
+    srcs = ["shared_consumer_test.c"],
+    deps = [":capi_shared"],
+)

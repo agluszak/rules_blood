@@ -1,0 +1,6 @@
+namespace wasm_lib
+
+@export("wasm_triple")
+pub fn wasm_triple(x: i32) -> i32 {
+    x * 3
+}

@@ -1,0 +1,22 @@
+namespace hello
+
+pub fn answer() -> i64 {
+    42
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let _ = try std.sys.Stdio.write_out("hello from blood: ${answer()}\n")
+    }
+    0
+}
+
+test "answer is 42" {
+    assert answer() == 42
+}
+
+test "addition is commutative" (seed: u64, mut random: std.Tape) {
+    let a = random.pick(1000)
+    let b = random.pick(1000)
+    assert a + b == b + a
+}

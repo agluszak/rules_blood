@@ -1,0 +1,46 @@
+namespace rules_blood.junit
+
+test "formats passing and failing choices into valid escaped JUnit XML" {
+    let raw = "{\"choices\":[{\"name\":\"pkg.a < b & c\",\"engine\":\"native\",\"refusal\":\"\",\"observation\":{\"stop\":\"Complete\",\"detail\":\"\",\"stdout\":\"hi\",\"stderr\":\"\",\"rerun\":\"\"}},{\"name\":\"pkg.bad\",\"engine\":\"native\",\"refusal\":\"\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"2 != 3\",\"stdout\":\"\",\"stderr\":\"\",\"rerun\":\"blood test pkg.bad\"}}],\"picked\":2,\"passed\":1,\"failed\":1,\"skipped\":0,\"refused\":0}"
+    let res = format_blood_test_json(raw, "pkg", "")
+
+    assert res.xml.contains("<testsuite name=\"pkg\" tests=\"2\" failures=\"1\" errors=\"0\" skipped=\"0\">")
+    assert res.xml.contains("<testcase classname=\"pkg\" name=\"a &lt; b &amp; c\">")
+    assert res.xml.contains("<system-out>hi</system-out>")
+    assert res.xml.contains("<failure message=\"Failed\">2 != 3\nrerun: blood test pkg.bad</failure>")
+    assert res.summary.contains("PASS pkg.a < b & c")
+    assert res.summary.contains("FAIL pkg.bad")
+}
+
+test "formats refused tests as JUnit errors" {
+    let raw = "{\"choices\":[{\"name\":\"pkg.ref\",\"engine\":\"\",\"refusal\":\"type error\",\"observation\":null}],\"picked\":1,\"passed\":0,\"failed\":0,\"skipped\":0,\"refused\":1}"
+    let res = format_blood_test_json(raw, "pkg", "")
+
+    assert res.xml.contains("errors=\"1\"")
+    assert res.xml.contains("<error message=\"test refused\">type error</error>")
+    assert res.summary.contains("REFUSED pkg.ref")
+}
+
+test "falls back to single error XML when JSON is missing" {
+    let res = format_blood_test_json("", "suite", "fatal: compiler error")
+
+    assert res.xml.contains("errors=\"1\"")
+    assert res.xml.contains("fatal: compiler error")
+    assert res.summary.contains("fatal: compiler error")
+}
+
+test "selects deterministic test shard slices from list JSON" {
+    let raw = "{\"choices\":[{\"name\":\"pkg.a\"},{\"name\":\"pkg.b\"},{\"name\":\"pkg.c\"},{\"name\":\"pkg.d\"}]}"
+    let s0 = select_shard_tests(raw, 0u64, 2u64)
+    let s1 = select_shard_tests(raw, 1u64, 2u64)
+    assert s0.len() == 2u64
+    assert s0[0] == "pkg.a"
+    assert s0[1] == "pkg.c"
+    assert s1.len() == 2u64
+    assert s1[0] == "pkg.b"
+    assert s1[1] == "pkg.d"
+
+    let s_empty = select_shard_tests(raw, 4u64, 5u64)
+    assert s_empty.len() == 0u64
+    assert format_empty_junit_xml("my_suite").contains("tests=\"0\"")
+}

@@ -1,0 +1,41 @@
+"""End-to-end tests for a simple Blood binary, test, and lint target."""
+
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//blood:defs.bzl", "blood_binary", "blood_lint_test", "blood_test")
+
+exports_files(["main.blood"])
+
+blood_binary(
+    name = "hello",
+    srcs = ["main.blood"],
+    visibility = ["//tests:__subpackages__"],
+)
+
+sh_test(
+    name = "hello_run_test",
+    size = "small",
+    srcs = ["verify.sh"],
+    args = ["$(rootpath :hello)"],
+    data = [":hello"],
+)
+
+blood_test(
+    name = "hello_test",
+    package_name = "hello",
+    size = "small",
+    srcs = ["main.blood"],
+)
+
+blood_test(
+    name = "hello_vm_test",
+    package_name = "hello",
+    size = "small",
+    srcs = ["main.blood"],
+    engine = "vm",
+)
+
+blood_lint_test(
+    name = "hello_lint_test",
+    size = "small",
+    target = ":hello",
+)

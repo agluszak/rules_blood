@@ -1,0 +1,6 @@
+bazel-*
+.bazelrc.user
+MODULE.bazel.lock
+__pycache__/
+*.pyc
+.DS_Store

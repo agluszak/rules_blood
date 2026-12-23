@@ -1,0 +1,15 @@
+"""End-to-end test verifying adoption of an existing hand-written `package.blood`."""
+
+load("//blood:defs.bzl", "blood_library", "blood_test")
+
+blood_library(
+    name = "custom_pkg",
+    srcs = ["src/lib.blood"],
+    manifest = "package.blood",
+)
+
+blood_test(
+    name = "custom_pkg_test",
+    size = "small",
+    lib = ":custom_pkg",
+)

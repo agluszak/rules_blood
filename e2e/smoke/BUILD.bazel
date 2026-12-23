@@ -1,0 +1,82 @@
+load("@rules_blood//blood:defs.bzl", "blood_binary", "blood_package", "blood_shared_library", "blood_static_library", "blood_test")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+blood_package(
+    name = "smoke_math",
+    srcs = ["math.blood"],
+    caps = [],
+    test_srcs = ["math_tests.blood"],
+)
+
+blood_binary(
+    name = "greeter",
+    srcs = ["greeter.blood"],
+    data = ["banner.txt"],
+    env = {
+        "BANNER_RLOC": "$(rlocationpath banner.txt)",
+    },
+    deps = [
+        ":smoke_math",
+        "@blood_packages//:csv",
+        "@rules_blood//blood/runfiles",
+    ],
+)
+
+sh_test(
+    name = "greeter_run_test",
+    size = "small",
+    srcs = ["verify_greeter.sh"],
+    args = [
+        "$(rootpath :greeter)",
+        "$(rlocationpath banner.txt)",
+    ],
+    data = [
+        "banner.txt",
+        ":greeter",
+    ],
+)
+
+blood_test(
+    name = "greeter_test",
+    package_name = "greeter",
+    size = "small",
+    srcs = ["greeter.blood"],
+    data = ["banner.txt"],
+    env = {
+        "BANNER_RLOC": "$(rlocationpath banner.txt)",
+    },
+    deps = [
+        ":smoke_math",
+        "@blood_packages//:csv",
+        "@rules_blood//blood/runfiles",
+    ],
+)
+
+blood_static_library(
+    name = "capi_static",
+    package_name = "smoke_capi",
+    srcs = ["capi.blood"],
+    ffi_symbols = ["smoke_*"],
+)
+
+cc_test(
+    name = "c_static_test",
+    size = "small",
+    srcs = ["c_static_test.c"],
+    deps = [":capi_static"],
+)
+
+blood_shared_library(
+    name = "capi_shared",
+    package_name = "smoke_capi",
+    srcs = ["capi.blood"],
+    ffi_symbols = ["smoke_*"],
+)
+
+cc_test(
+    name = "c_shared_test",
+    size = "small",
+    srcs = ["c_shared_test.c"],
+    deps = [":capi_shared"],
+)

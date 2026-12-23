@@ -1,0 +1,39 @@
+"""End-to-end tests for Bazel test sharding, guard/seed flags, and `blood_bench`."""
+
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//blood:defs.bzl", "blood_bench", "blood_test")
+
+blood_test(
+    name = "sharded_test",
+    package_name = "sharded_suite",
+    size = "small",
+    srcs = ["suite.blood"],
+    shard_count = 3,
+)
+
+blood_test(
+    name = "guarded_test",
+    package_name = "sharded_suite",
+    size = "small",
+    srcs = ["suite.blood"],
+    filter = ["seeded sum identity"],
+    guard = "on",
+    seeds = "3",
+)
+
+blood_bench(
+    name = "sum_bench",
+    package_name = "sharded_suite",
+    srcs = ["suite.blood"],
+    min_ms = 1,
+    samples = 2,
+    warmup_ms = 1,
+)
+
+sh_test(
+    name = "bench_run_test",
+    size = "small",
+    srcs = ["verify_bench.sh"],
+    args = ["$(rootpath :sum_bench)"],
+    data = [":sum_bench"],
+)

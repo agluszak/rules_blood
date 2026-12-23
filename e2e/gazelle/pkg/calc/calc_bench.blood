@@ -1,0 +1,9 @@
+namespace calc
+
+pub fn bench_triple(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(triple(7i64).to_u64())
+    }
+    acc
+}

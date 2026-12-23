@@ -1,0 +1,11 @@
+namespace lto_app
+
+extern service Helper {
+    fn c_add_bonus(x: i64) -> i64 = "c_add_bonus";
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let val = provide { Helper } { Helper.c_add_bonus(35i64) }
+    assert val == 42i64
+    std.sys.Stdio.write_out("HERMETIC_LLVM_THINLTO_OK=$val\n")?
+}

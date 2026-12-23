@@ -1,0 +1,38 @@
+namespace sharded_suite
+
+pub fn sum_to(n: u64) -> u64 {
+    let acc: u64 = 0u64
+    for i in 0u64..n {
+        acc = acc.wrapping_add(i)
+    }
+    acc
+}
+
+pub fn bench_sum(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(sum_to(16u64))
+    }
+    acc
+}
+
+test "shard case 1" {
+    assert sum_to(5u64) == 10u64
+}
+
+test "shard case 2" {
+    assert sum_to(6u64) == 15u64
+}
+
+test "shard case 3" {
+    assert sum_to(7u64) == 21u64
+}
+
+test "shard case 4" {
+    assert sum_to(8u64) == 28u64
+}
+
+test "seeded sum identity" (seed: u64) {
+    let n = (seed % 16u64) + 1u64
+    assert sum_to(n) * 2u64 == n * (n - 1u64)
+}

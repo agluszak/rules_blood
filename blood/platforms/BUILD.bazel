@@ -1,0 +1,71 @@
+"""Ready-to-use Bazel `platform()` definitions for Blood cross-compilation targets."""
+
+package(default_visibility = ["//visibility:public"])
+
+platform(
+    name = "linux_x86_64_gnu",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+        "//blood/platforms/abi:gnu",
+    ],
+)
+
+platform(
+    name = "linux_x86_64_musl",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+        "//blood/platforms/abi:musl",
+    ],
+)
+
+platform(
+    name = "linux_arm64_gnu",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+        "//blood/platforms/abi:gnu",
+    ],
+)
+
+platform(
+    name = "linux_arm64_musl",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+        "//blood/platforms/abi:musl",
+    ],
+)
+
+platform(
+    name = "macos_arm64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:aarch64",
+    ],
+)
+
+platform(
+    name = "wasm32_unknown",
+    constraint_values = [
+        "@platforms//os:none",
+        "@platforms//cpu:wasm32",
+    ],
+)
+
+platform(
+    name = "wasm32_wasi",
+    constraint_values = [
+        "@platforms//os:wasi",
+        "@platforms//cpu:wasm32",
+    ],
+)
+
+filegroup(
+    name = "all_files",
+    srcs = glob(["*"]) + [
+        "//blood/platforms/abi:all_files",
+    ],
+    visibility = ["//blood:__pkg__"],
+)

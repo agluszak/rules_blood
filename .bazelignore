@@ -1,0 +1,24 @@
+# Ignore Bazel convenience symlinks created when running bazelisk directly
+# inside nested Bzlmod sub-workspaces. The nested packages themselves are
+# excluded via --deleted_packages in .bazelrc so rules_bazel_integration_test
+# can still package their source files without duplicating fixtures.
+e2e/cli_matrix/bazel-bin
+e2e/cli_matrix/bazel-cli_matrix
+e2e/cli_matrix/bazel-out
+e2e/cli_matrix/bazel-testlogs
+e2e/gazelle/bazel-bin
+e2e/gazelle/bazel-gazelle
+e2e/gazelle/bazel-out
+e2e/gazelle/bazel-testlogs
+e2e/llvm_toolchain/bazel-bin
+e2e/llvm_toolchain/bazel-llvm_toolchain
+e2e/llvm_toolchain/bazel-out
+e2e/llvm_toolchain/bazel-testlogs
+e2e/smoke/bazel-bin
+e2e/smoke/bazel-out
+e2e/smoke/bazel-smoke
+e2e/smoke/bazel-testlogs
+gazelle/bazel-bin
+gazelle/bazel-gazelle
+gazelle/bazel-out
+gazelle/bazel-testlogs

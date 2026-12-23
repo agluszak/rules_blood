@@ -1,0 +1,96 @@
+"""Internal action wrapper and pure-Blood CLI tools for rules_blood."""
+
+load("//blood/private:blood_bootstrap_binary.bzl", "blood_bootstrap_binary")
+load("//blood/private:blood_library.bzl", "blood_library")
+load("//blood/private:blood_lint_test.bzl", "blood_lint_test")
+load("//blood/private:blood_test.bzl", "blood_test")
+
+exports_files(
+    [
+        "blood_action.sh",
+    ],
+    visibility = ["//blood:__subpackages__"],
+)
+
+blood_library(
+    name = "junit_lib",
+    package_name = "rules_blood.junit",
+    srcs = ["junit_formatter.blood"],
+    caps = [],
+    visibility = ["//blood:__subpackages__"],
+)
+
+blood_test(
+    name = "junit_formatter_test",
+    size = "small",
+    srcs = ["junit_formatter_tests.blood"],
+    lib = ":junit_lib",
+)
+
+blood_lint_test(
+    name = "junit_formatter_lint_test",
+    size = "small",
+    target = ":junit_lib",
+)
+
+blood_bootstrap_binary(
+    name = "blood_runner",
+    package_name = "rules_blood.runner",
+    srcs = ["blood_runner.blood"],
+    entry = "rules_blood.runner.main",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":junit_lib",
+        "//blood/runfiles",
+    ],
+)
+
+blood_test(
+    name = "blood_runner_test",
+    package_name = "rules_blood.runner",
+    size = "small",
+    srcs = [
+        "blood_runner.blood",
+        "blood_runner_tests.blood",
+    ],
+    deps = [
+        ":junit_lib",
+        "//blood/runfiles",
+    ],
+)
+
+blood_lint_test(
+    name = "blood_runner_lint_test",
+    size = "small",
+    target = ":blood_runner",
+)
+
+blood_bootstrap_binary(
+    name = "blood_worker",
+    package_name = "rules_blood.worker",
+    srcs = ["blood_worker.blood"],
+    entry = "rules_blood.worker.main",
+    visibility = ["//visibility:public"],
+)
+
+blood_test(
+    name = "blood_worker_test",
+    package_name = "rules_blood.worker",
+    size = "small",
+    srcs = [
+        "blood_worker.blood",
+        "blood_worker_tests.blood",
+    ],
+)
+
+blood_lint_test(
+    name = "blood_worker_lint_test",
+    size = "small",
+    target = ":blood_worker",
+)
+
+filegroup(
+    name = "all_files",
+    srcs = glob(["*"]),
+    visibility = ["//blood/private:__pkg__"],
+)

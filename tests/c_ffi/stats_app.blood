@@ -1,0 +1,20 @@
+namespace stats_app
+
+extern service Stats {
+    fn mean(xs: [f64]) -> f64 = "stats_mean"
+}
+
+pub fn main() -> u8 {
+    provide { Stats, ffi_math.NativeMul } {
+        let m = Stats.mean([2.0, 8.0, 5.0])
+        let p = ffi_math.product(6, 7)
+        if m == 5.0 && p == 42 { 0 } else { 1 }
+    }
+}
+
+test "calls inline c_srcs and cc_library dep" {
+    provide { Stats, ffi_math.NativeMul } {
+        assert Stats.mean([1.0, 3.0]) == 2.0
+        assert ffi_math.product(7, 6) == 42
+    }
+}

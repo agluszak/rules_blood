@@ -1,0 +1,5 @@
+namespace calc
+
+test "triple multiplies by 3" {
+    assert triple(14i64) == 42i64
+}

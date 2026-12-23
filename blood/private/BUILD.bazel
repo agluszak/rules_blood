@@ -1,0 +1,158 @@
+"""Private rule implementations and internal targets for rules_blood."""
+
+load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+load("//blood/private:blood_toolchain.bzl", "blood_validation_exec_platform")
+
+package(default_visibility = ["//blood:__subpackages__"])
+
+exports_files(
+    ["versions.json"],
+    visibility = ["//visibility:public"],
+)
+
+blood_validation_exec_platform(
+    name = "blood_validation_exec_platform",
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "platforms",
+    srcs = ["platforms.bzl"],
+)
+
+bzl_library(
+    name = "settings",
+    srcs = ["settings.bzl"],
+    deps = [
+        "//blood/private/providers:blood_settings_info",
+        "@bazel_skylib//rules:common_settings",
+    ],
+)
+
+bzl_library(
+    name = "blood_toolchain",
+    srcs = ["blood_toolchain.bzl"],
+    deps = [
+        "//blood/private/common:escape_label",
+        "//blood/private/providers:blood_toolchain_info",
+    ],
+)
+
+bzl_library(
+    name = "blood_target_toolchain",
+    srcs = ["blood_target_toolchain.bzl"],
+    deps = [
+        "//blood/private/providers:blood_target_info",
+    ],
+)
+
+bzl_library(
+    name = "resolved_toolchain",
+    srcs = ["resolved_toolchain.bzl"],
+)
+
+bzl_library(
+    name = "resolved_target_toolchain",
+    srcs = ["resolved_target_toolchain.bzl"],
+)
+
+bzl_library(
+    name = "blood_library",
+    srcs = ["blood_library.bzl"],
+    deps = [
+        "//blood/private/common:blood_build",
+    ],
+)
+
+bzl_library(
+    name = "blood_bench",
+    srcs = ["blood_bench.bzl"],
+    deps = [
+        "//blood/private/common:blood_build",
+        "//blood/private/common:manifest",
+        "//blood/private/providers:blood_package_info",
+        "@hermetic_launcher//launcher:lib_bzl",
+        "@rules_cc//cc/common:cc_info",
+    ],
+)
+
+bzl_library(
+    name = "blood_binary",
+    srcs = ["blood_binary.bzl"],
+    deps = [
+        "//blood/private/common:blood_build",
+    ],
+)
+
+bzl_library(
+    name = "blood_bootstrap_binary",
+    srcs = ["blood_bootstrap_binary.bzl"],
+    deps = [
+        "//blood/private/common:blood_build",
+        "//blood/private/common:cc_helper",
+    ],
+)
+
+bzl_library(
+    name = "blood_static_library",
+    srcs = ["blood_static_library.bzl"],
+    deps = [
+        "//blood/private/common:blood_build",
+        "//blood/private/common:cc_helper",
+    ],
+)
+
+bzl_library(
+    name = "blood_shared_library",
+    srcs = ["blood_shared_library.bzl"],
+    deps = [
+        "//blood/private/common:blood_build",
+        "//blood/private/common:cc_helper",
+    ],
+)
+
+bzl_library(
+    name = "blood_test",
+    srcs = ["blood_test.bzl"],
+    deps = [
+        "//blood/private:settings",
+        "//blood/private/common:blood_build",
+        "//blood/private/common:manifest",
+        "//blood/private/providers:blood_package_info",
+        "@hermetic_launcher//launcher:lib_bzl",
+        "@rules_cc//cc/common:cc_info",
+    ],
+)
+
+bzl_library(
+    name = "blood_lint_test",
+    srcs = ["blood_lint_test.bzl"],
+    deps = [
+        "//blood/private/common:blood_build",
+        "//blood/private/providers:blood_package_info",
+        "@hermetic_launcher//launcher:lib_bzl",
+    ],
+)
+
+bzl_library(
+    name = "blood_package",
+    srcs = ["blood_package.bzl"],
+    deps = [
+        ":blood_library",
+        ":blood_lint_test",
+        ":blood_test",
+        "//blood/private/common:manifest",
+    ],
+)
+
+filegroup(
+    name = "all_files",
+    srcs = glob(["*"]) + [
+        "//blood/private/bzlmod:all_files",
+        "//blood/private/common:all_files",
+        "//blood/private/providers:all_files",
+        "//blood/private/repo:all_files",
+        "//blood/private/tools:all_files",
+    ],
+    visibility = ["//blood:__pkg__"],
+)

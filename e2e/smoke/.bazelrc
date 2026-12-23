@@ -1,0 +1,3 @@
+common --enable_platform_specific_config
+common --test_output=errors
+common --flag_alias=blood_worker=@rules_blood//blood/settings:use_worker

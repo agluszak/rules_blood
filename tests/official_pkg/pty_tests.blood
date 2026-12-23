@@ -1,0 +1,8 @@
+namespace pty_pkg_demo
+
+test "links and uses OS-specific official pty package" {
+    let sz = pty.WinSize.new(24u16, 80u16)
+    let opts = pty.SpawnOptions.new(sz)
+    assert opts.size.rows == 24u16
+    assert opts.size.cols == 80u16
+}

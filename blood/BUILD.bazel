@@ -1,0 +1,104 @@
+"""Public Blood toolchain types, resolved toolchain alias, and bzl_library targets."""
+
+load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+load("//blood/private:resolved_toolchain.bzl", "resolved_toolchain")
+
+exports_files([
+    "defs.bzl",
+    "extensions.bzl",
+    "host_toolchain.bzl",
+    "packages.bzl",
+    "providers.bzl",
+    "toolchain.bzl",
+])
+
+# Blood compiler toolchain type (resolved for the execution platform).
+# Target platform mapping is handled separately via //blood/target:toolchain_type.
+toolchain_type(
+    name = "toolchain_type",
+    visibility = ["//visibility:public"],
+)
+
+resolved_toolchain(
+    name = "resolved_toolchain",
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "defs",
+    srcs = ["defs.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//blood/private:blood_bench",
+        "//blood/private:blood_binary",
+        "//blood/private:blood_library",
+        "//blood/private:blood_lint_test",
+        "//blood/private:blood_package",
+        "//blood/private:blood_shared_library",
+        "//blood/private:blood_static_library",
+        "//blood/private:blood_test",
+    ],
+)
+
+bzl_library(
+    name = "extensions",
+    srcs = ["extensions.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//blood/private/bzlmod:blood",
+    ],
+)
+
+bzl_library(
+    name = "packages",
+    srcs = ["packages.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//blood/private/bzlmod:blood_packages",
+    ],
+)
+
+bzl_library(
+    name = "providers",
+    srcs = ["providers.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//blood/private/providers:blood_package_info",
+        "//blood/private/providers:blood_settings_info",
+        "//blood/private/providers:blood_target_info",
+        "//blood/private/providers:blood_toolchain_info",
+    ],
+)
+
+bzl_library(
+    name = "toolchain",
+    srcs = ["toolchain.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//blood/private:blood_target_toolchain",
+        "//blood/private:blood_toolchain",
+    ],
+)
+
+bzl_library(
+    name = "host_toolchain",
+    srcs = ["host_toolchain.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//blood/private/repo:blood_host_toolchain",
+    ],
+)
+
+filegroup(
+    name = "all_files",
+    srcs = glob(["*"]) + [
+        "//blood/config:all_files",
+        "//blood/platforms:all_files",
+        "//blood/private:all_files",
+        "//blood/runfiles:all_files",
+        "//blood/settings:all_files",
+        "//blood/target:all_files",
+    ],
+    visibility = ["//:__pkg__"],
+)

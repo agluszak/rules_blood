@@ -1,0 +1,25 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//blood:defs.bzl", "blood_shared_library")
+load(":wasm_transition.bzl", "wasm_build")
+
+blood_shared_library(
+    name = "wasm_mod",
+    srcs = ["wasm_mod.blood"],
+    emit = "cdylib",
+    ffi_symbols = ["wasm_add"],
+    ld_flags = ["--export-memory"],
+    tags = ["manual"],
+)
+
+wasm_build(
+    name = "wasm_mod_wasm",
+    target = ":wasm_mod",
+)
+
+sh_test(
+    name = "wasm_build_test",
+    size = "small",
+    srcs = ["verify_wasm.sh"],
+    args = ["$(location :wasm_mod_wasm)"],
+    data = [":wasm_mod_wasm"],
+)

@@ -1,0 +1,53 @@
+load("@rules_blood//blood:defs.bzl", "blood_binary", "blood_shared_library")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load(":wasm_transition.bzl", "wasm_build")
+
+cc_library(
+    name = "helper_cfg",
+    hdrs = ["helper_cfg.h"],
+    defines = ["HERMETIC_LLVM_BONUS=7"],
+    includes = ["."],
+)
+
+# Release + ThinLTO binary built purely via @llvm's hermetic Clang + ld.lld!
+blood_binary(
+    name = "lto_app",
+    srcs = ["lto_app.blood"],
+    c_srcs = ["helper.c"],
+    ffi_symbols = ["c_add_bonus"],
+    lto = "thin",
+    mode = "release",
+    deps = [":helper_cfg"],
+)
+
+sh_test(
+    name = "lto_app_test",
+    size = "small",
+    srcs = ["verify_lto.sh"],
+    args = ["$(rootpath :lto_app)"],
+    data = [":lto_app"],
+)
+
+# WASM32 cdylib built via @llvm's hermetic Clang + wasm-ld!
+blood_shared_library(
+    name = "wasm_lib",
+    srcs = ["wasm_lib.blood"],
+    emit = "cdylib",
+    ffi_symbols = ["wasm_triple"],
+    ld_flags = ["--export-memory"],
+    tags = ["manual"],
+)
+
+wasm_build(
+    name = "wasm_lib_wasm",
+    target = ":wasm_lib",
+)
+
+sh_test(
+    name = "wasm_lib_test",
+    size = "small",
+    srcs = ["verify_wasm.sh"],
+    args = ["$(location :wasm_lib_wasm)"],
+    data = [":wasm_lib_wasm"],
+)

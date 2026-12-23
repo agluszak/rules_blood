@@ -1,0 +1,8 @@
+namespace pty_consumer
+
+test "uses official pty OS-specific Link package from external consumer" {
+    let ws = pty.WinSize.new(40u16, 120u16)
+    let opts = pty.SpawnOptions.new(ws)
+    assert opts.size.rows == 40u16
+    assert opts.size.cols == 120u16
+}

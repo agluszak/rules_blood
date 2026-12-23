@@ -1,0 +1,63 @@
+namespace rules_blood.worker
+
+test "parses worker action args including pgo-profile and blood subcommand args" {
+    let args: Vec<str> = [
+        "--blood", "ext/blood",
+        "--std-store", "ext/std-store",
+        "--manifest", "bin/staging.manifest",
+        "--out", "bin/app",
+        "--pgo-profile", "profiles/app.profdata",
+        "--worker-key", "//pkg:app::BloodBinary",
+        "--",
+        "build", "app.main", "--emit", "exe",
+    ]
+    let .Ok(parsed) = parse_action_args(args) else {
+        assert false
+        return
+    }
+    assert parsed.blood == "ext/blood"
+    assert parsed.out == "bin/app"
+    assert parsed.pgo_profile == "profiles/app.profdata"
+    assert parsed.worker_key == "//pkg:app::BloodBinary"
+    assert parsed.blood_args.len() == 4u64
+    assert parsed.blood_args[0] == "build"
+    assert parsed.blood_args[3] == "exe"
+}
+
+test "extracts multiple JSON WorkRequests including braces inside strings and cancel flags" {
+    let stream = "{\"arguments\":[\"--blood\",\"a{b}c\"],\"requestId\":7}\n{\"arguments\":[],\"requestId\":8,\"cancel\":true}"
+    let bytes = std.bytes.of_str(stream)
+
+    let .Some((obj1, pos1)) = extract_next_json_object(bytes, 0u64) else {
+        assert false
+        return
+    }
+    let .Ok(req1) = parse_work_request(obj1) else {
+        assert false
+        return
+    }
+    assert req1.request_id == 7i64
+    assert !req1.cancel
+    assert req1.args.len() == 2u64
+    assert req1.args[1] == "a{b}c"
+
+    let .Some((obj2, pos2)) = extract_next_json_object(bytes, pos1) else {
+        assert false
+        return
+    }
+    let .Ok(req2) = parse_work_request(obj2) else {
+        assert false
+        return
+    }
+    assert req2.request_id == 8i64
+    assert req2.cancel
+    assert extract_next_json_object(bytes, pos2) is .None
+
+    let resp = encode_work_response(0i64, "ok\n", 7i64)
+    assert resp.contains("\"exitCode\":0")
+    assert resp.contains("\"requestId\":7")
+
+    let cresp = encode_cancelled_response(8i64)
+    assert cresp.contains("\"requestId\":8")
+    assert cresp.contains("\"wasCancelled\":true")
+}

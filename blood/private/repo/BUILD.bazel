@@ -1,0 +1,41 @@
+"""Private repository rules for rules_blood."""
+
+load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+
+package(default_visibility = ["//blood:__subpackages__"])
+
+exports_files(
+    ["verify_pkg_tree_hash.py"],
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "blood_repository",
+    srcs = ["blood_repository.bzl"],
+    deps = ["@bazel_tools//tools/build_defs/repo:utils.bzl"],
+)
+
+bzl_library(
+    name = "toolchains_repo",
+    srcs = ["toolchains_repo.bzl"],
+)
+
+bzl_library(
+    name = "blood_packages_repo",
+    srcs = ["blood_packages_repo.bzl"],
+    deps = [
+        "//blood/private/common:blood_data_parser",
+    ],
+)
+
+bzl_library(
+    name = "blood_host_toolchain",
+    srcs = ["blood_host_toolchain.bzl"],
+    deps = ["@blood_toolchains//private:toolchains"],
+)
+
+filegroup(
+    name = "all_files",
+    srcs = glob(["*"]),
+    visibility = ["//blood/private:__pkg__"],
+)

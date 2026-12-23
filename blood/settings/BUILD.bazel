@@ -1,0 +1,136 @@
+"""User-configurable Bazel build settings for rules_blood."""
+
+load(
+    "@bazel_skylib//rules:common_settings.bzl",
+    "bool_flag",
+    "bool_setting",
+    "string_flag",
+    "string_list_flag",
+)
+load(
+    "//blood/private:settings.bzl",
+    "LTO_VALUES",
+    "MODE_VALUES",
+    "OPT_VALUES",
+    "RUNNER_VALUES",
+    "SANITIZER_VALUES",
+    "SYMBOLS_VALUES",
+    "blood_settings",
+)
+
+package(default_visibility = ["//visibility:public"])
+
+string_flag(
+    name = "mode",
+    build_setting_default = "auto",
+    values = MODE_VALUES,
+)
+
+string_flag(
+    name = "opt",
+    build_setting_default = "",
+    values = OPT_VALUES,
+)
+
+string_flag(
+    name = "lto",
+    build_setting_default = "",
+    values = LTO_VALUES,
+)
+
+string_flag(
+    name = "pgo",
+    build_setting_default = "",
+)
+
+string_flag(
+    name = "sanitizer",
+    build_setting_default = "none",
+    values = SANITIZER_VALUES,
+)
+
+string_flag(
+    name = "symbols",
+    build_setting_default = "auto",
+    values = SYMBOLS_VALUES,
+)
+
+string_flag(
+    name = "cpu",
+    build_setting_default = "",
+)
+
+string_flag(
+    name = "cc",
+    build_setting_default = "",
+)
+
+string_flag(
+    name = "wasm_ld",
+    build_setting_default = "",
+)
+
+string_flag(
+    name = "ld",
+    build_setting_default = "",
+)
+
+string_flag(
+    name = "musl_sysroot",
+    build_setting_default = "",
+)
+
+bool_flag(
+    name = "check_libraries",
+    build_setting_default = True,
+)
+
+bool_flag(
+    name = "use_worker",
+    build_setting_default = False,
+)
+
+string_flag(
+    name = "runner",
+    build_setting_default = "sh",
+    values = RUNNER_VALUES,
+)
+
+# Internal setting disabled via transition when building bootstrap tools (such as blood_worker).
+bool_setting(
+    name = "bootstrapped",
+    build_setting_default = True,
+    visibility = ["//blood:__subpackages__"],
+)
+
+string_list_flag(
+    name = "bloodopt",
+    build_setting_default = [],
+)
+
+blood_settings(
+    name = "settings",
+    bloodopt = ":bloodopt",
+    bootstrapped = ":bootstrapped",
+    cc = ":cc",
+    check_libraries = ":check_libraries",
+    cpu = ":cpu",
+    ld = ":ld",
+    lto = ":lto",
+    mode = ":mode",
+    musl_sysroot = ":musl_sysroot",
+    opt = ":opt",
+    pgo = ":pgo",
+    runner = ":runner",
+    sanitizer = ":sanitizer",
+    symbols = ":symbols",
+    use_worker = ":use_worker",
+    visibility = ["//blood:__subpackages__"],
+    wasm_ld = ":wasm_ld",
+)
+
+filegroup(
+    name = "all_files",
+    srcs = glob(["*"]),
+    visibility = ["//blood:__pkg__"],
+)

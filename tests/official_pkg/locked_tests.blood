@@ -1,0 +1,10 @@
+namespace locked_csv_demo
+
+test "parses CSV via blood_packages.from_lock" {
+    let data = std.bytes.of_str("a,b\n1,2\n")
+    let cur = csv.Cursor.new(0, 1)
+    let rec = csv.OwnedRecord.new()
+    let first = cur.next_record(data, csv.Options.rfc4180(), mut rec)?
+    assert first is .Some(_)
+    assert rec.len() == 2
+}

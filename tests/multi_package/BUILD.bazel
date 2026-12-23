@@ -1,0 +1,33 @@
+"""End-to-end tests for transitive Blood packages and the `blood_package` symbolic macro."""
+
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//blood:defs.bzl", "blood_binary", "blood_library", "blood_package")
+
+# Bazel 9 symbolic macro creating :math, :math_test, and :math_lint_test
+blood_package(
+    name = "math",
+    srcs = ["math.blood"],
+    caps = [],
+    test_srcs = ["math_tests.blood"],
+)
+
+blood_library(
+    name = "greeting",
+    srcs = ["greeting.blood"],
+    caps = [],
+    deps = [":math"],
+)
+
+blood_binary(
+    name = "app",
+    srcs = ["app.blood"],
+    deps = [":greeting"],
+)
+
+sh_test(
+    name = "app_run_test",
+    size = "small",
+    srcs = ["verify.sh"],
+    args = ["$(rootpath :app)"],
+    data = [":app"],
+)

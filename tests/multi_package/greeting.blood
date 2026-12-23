@@ -1,0 +1,5 @@
+namespace greeting
+
+pub fn message(a: i64, b: i64) -> str {
+    "result=${math.add_doubled(a, b)}"
+}

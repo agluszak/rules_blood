@@ -1,0 +1,556 @@
+/// Cross-platform pure-Blood runtime runner for `blood_test`, `blood_lint_test`,
+/// and `blood_bench` targets launched via `hermetic_launcher`.
+///
+/// Replaces POSIX shell templates completely: resolves runfiles via `bazel.runfiles`,
+/// materializes regular workspace files (satisfying Blood's `O_NOFOLLOW` check),
+/// handles Bazel test sharding (`TEST_SHARD_STATUS_FILE` / `TEST_SHARD_INDEX` /
+/// `TEST_TOTAL_SHARDS`), forwards `--test_filter` (`TESTBRIDGE_TEST_ONLY`), and
+/// renders JUnit XML (`XML_OUTPUT_FILE`) in-process.
+namespace rules_blood.runner
+
+pub struct RunnerConfig {
+    pub kind: str = ""
+    pub blood: str = ""
+    pub std_store_sysroot: str = ""
+    pub is_path_toolchain: bool = false
+    pub manifest: str = ""
+    pub target: str = ""
+    pub suite_name: str = ""
+    pub select_flags: Vec<str> = []
+    pub exec_flags: Vec<str> = []
+    pub cc: str = ""
+    pub ld: str = ""
+    pub wasm_ld: str = ""
+    pub cpu: str = ""
+    pub musl_sysroot: str = ""
+}
+
+priv fn json_str_field(obj: std.json.Value, key: str) -> str {
+    match obj.get_view(key) {
+        .Some(v) => v.as_str() ?? ""
+        .None => ""
+    }
+}
+
+priv fn json_bool_field(obj: std.json.Value, key: str) -> bool {
+    match obj.get_view(key) {
+        .Some(v) => v.as_bool() ?? false
+        .None => false
+    }
+}
+
+priv fn json_str_list_field(obj: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if obj.get_view(key) is .Some(val) {
+        if val is .List { items } {
+            for i in 0..items.len() {
+                if items.get(i).as_str() is .Some(s) {
+                    out.push(s)
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Parse a `<target>.runner.json` config emitted by `blood_test` / `blood_lint_test` / `blood_bench`.
+pub fn parse_runner_config(json_text: str) -> Result<RunnerConfig, str> {
+    let root = try { std.json.Value.parse(json_text.trim())? } catch {
+        std.json.Bad { .. } => return .Err("malformed runner config JSON")
+    }
+    let cfg = RunnerConfig {
+        kind: json_str_field(root, "kind"),
+        blood: json_str_field(root, "blood"),
+        std_store_sysroot: json_str_field(root, "std_store_sysroot"),
+        is_path_toolchain: json_bool_field(root, "is_path_toolchain"),
+        manifest: json_str_field(root, "manifest"),
+        target: json_str_field(root, "target"),
+        suite_name: json_str_field(root, "suite_name"),
+        select_flags: json_str_list_field(root, "select_flags"),
+        exec_flags: json_str_list_field(root, "exec_flags"),
+        cc: json_str_field(root, "cc"),
+        ld: json_str_field(root, "ld"),
+        wasm_ld: json_str_field(root, "wasm_ld"),
+        cpu: json_str_field(root, "cpu"),
+        musl_sysroot: json_str_field(root, "musl_sysroot"),
+    }
+    if cfg.kind != "test" && cfg.kind != "lint" && cfg.kind != "bench" {
+        return .Err("unsupported runner kind '${cfg.kind}'")
+    }
+    if cfg.blood.is_empty() {
+        return .Err("missing 'blood' in runner config")
+    }
+    if cfg.manifest.is_empty() {
+        return .Err("missing 'manifest' in runner config")
+    }
+    .Ok(cfg)
+}
+
+priv fn is_abs_path(p: str) -> bool {
+    if p.starts_with("/") || p.starts_with("\\\\") {
+        return true
+    }
+    p.len() >= 3 && p.byte(1) == ':' && (p.byte(2) == '/' || p.byte(2) == '\\')
+}
+
+priv fn resolve_path(rf: bazel.runfiles.Runfiles, raw: str) -> Result<str, str> {
+    if raw.is_empty() || is_abs_path(raw) {
+        return .Ok(raw.clone())
+    }
+    let resolved = try { rf.rlocation(raw)? } catch {
+        bazel.runfiles.RunfilesError.NotFound { detail } => return .Err("runfile not found '$raw': $detail")
+        bazel.runfiles.RunfilesError.InvalidPath { path } => return .Err("invalid runfile path '$path'")
+        bazel.runfiles.RunfilesError.Io { detail } => return .Err("runfile I/O error '$raw': $detail")
+    }
+    .Ok(resolved)
+}
+
+priv fn ensure_parent_dir(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent_opt: Option<str> = try std.path.parent(path)
+    if parent_opt is .Some(parent) {
+        if !parent.is_empty() && parent != "." {
+            std.sys.Fs.make_dir_all(parent)?
+        }
+    }
+}
+
+priv fn stage_manifest_runfiles(rf: bazel.runfiles.Runfiles, manifest_abs: str, ws_dir: str) -> Result<(), str> needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text(manifest_abs)? } catch {
+        std.sys.IoError { kind, .. } => return .Err("cannot read staging manifest '$manifest_abs': ${kind.message()}")
+        std.Malformed { .. } => return .Err("invalid UTF-8 in staging manifest '$manifest_abs'")
+    }
+    try { std.sys.Fs.make_dir_all(ws_dir)? } catch {
+        std.sys.IoError { kind, .. } => return .Err("cannot create workspace dir '$ws_dir': ${kind.message()}")
+    }
+    for raw_line in text.lines() {
+        let line = if raw_line.ends_with("\r") { raw_line[0..raw_line.len() - 1].clone() } else { raw_line.clone() }
+        if line.is_empty() { continue }
+        let tab_opt: Option<u64> = try line.find("\t")
+        let .Some(idx) = tab_opt else { continue }
+        let src_rloc = line[0..idx].clone()
+        let dst_rel = line[idx + 1..line.len()].clone()
+        let src_abs = match resolve_path(rf, src_rloc) {
+            .Ok(p) => p
+            .Err(e) => return .Err(e)
+        }
+        let dst_abs = std.path.join(ws_dir, dst_rel)
+        let copy_err = try {
+            ensure_parent_dir(dst_abs)?
+            let bytes = std.sys.Fs.read(src_abs)?
+            std.sys.Fs.write(dst_abs, bytes)?
+            ""
+        } catch {
+            std.sys.IoError { kind, .. } => "failed staging '$dst_rel' from '$src_abs': ${kind.message()}"
+        }
+        if !copy_err.is_empty() {
+            return .Err(copy_err)
+        }
+    }
+    .Ok(())
+}
+
+/// Build child environment inheriting all current variables while applying isolated Blood overrides.
+pub fn merge_child_env(inherited: Vec<(str, str)>, overrides: Vec<(str, str)>) -> Vec<str> {
+    let over_keys = Set.new<str>()
+    for (k, _) in overrides {
+        let _ = over_keys.insert(k.clone())
+    }
+    let out: Vec<str> = []
+    for (k, v) in inherited {
+        if !over_keys.contains(k) {
+            out.push("$k=$v")
+        }
+    }
+    for (k, v) in overrides {
+        out.push("$k=$v")
+    }
+    out
+}
+
+priv fn parse_u64_opt(s: str) -> Option<u64> {
+    if s.is_empty() { return .None }
+    let acc: u64 = 0u64
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' { return .None }
+        acc = acc * 10u64 + (b - '0').to_u64()
+    }
+    .Some(acc)
+}
+
+priv fn is_lld_path(p: str) -> bool {
+    let base = match (try std.path.file_name(p)) {
+        .Ok(b) => b
+        .Err(_) => p.clone()
+    }
+    base == "ld.lld" || base.starts_with("ld.lld-") || base == "lld" || base.starts_with("lld-")
+}
+
+priv fn setup_lld_shim(bin_dir: str, ld_abs: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(bin_dir)?
+        std.sys.Fs.symlink(ld_abs, std.path.join(bin_dir, "ld.lld-23"))?
+        std.sys.Fs.symlink(ld_abs, std.path.join(bin_dir, "ld.lld"))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+priv fn exit_to_u8(exit: std.sys.Exit) -> u8 {
+    match exit {
+        .Code { code } => code
+        .Signal { number } => 128u8.wrapping_add(number)
+        .Unknown => 1u8
+    }
+}
+
+priv fn write_stdout_best_effort(s: str) needs { std.sys.Stdio } {
+    if s.is_empty() { return }
+    let ok = try {
+        std.sys.Stdio.write_out(s)?
+        true
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("rules_blood runner: stdout write failed: ${kind.message()}")
+            false
+        }
+    }
+    let _ = ok
+}
+
+priv fn write_stderr_best_effort(s: str) needs { std.sys.Stdio } {
+    if s.is_empty() { return }
+    let ok = try {
+        std.sys.Stdio.write_err_bytes(std.bytes.of_str(s))?
+        true
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("rules_blood runner: stderr write failed: ${kind.message()}")
+            false
+        }
+    }
+    let _ = ok
+}
+
+priv fn run_blood(blood_abs: str, db_dir: str, ws_dir: str, env_entries: Vec<str>, blood_args: Vec<str>) -> Result<(u8, str, str), str> needs { std.sys.Process } {
+    let cmd = std.sys.command(blood_abs)
+    std.sys.arg(mut cmd, "--db")
+    std.sys.arg(mut cmd, db_dir)
+    for a in blood_args {
+        std.sys.arg(mut cmd, a)
+    }
+    std.sys.in_dir(mut cmd, ws_dir)
+    cmd.env = .Some(env_entries.clone())
+    let out = try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { kind, .. } => return .Err("failed to execute '$blood_abs': ${kind.message()}")
+    }
+    .Ok((exit_to_u8(out.status), out.stdout, out.stderr))
+}
+
+priv fn execute_runner(config_path: str, extra_cli: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let cfg_text = try { std.sys.Fs.read_text(config_path)? } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("rules_blood runner: cannot read config '$config_path': ${kind.message()}")
+            return 2u8
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("rules_blood runner: invalid UTF-8 in config '$config_path'")
+            return 2u8
+        }
+    }
+    let cfg = match parse_runner_config(cfg_text) {
+        .Ok(c) => c
+        .Err(e) => {
+            std.sys.Stdio.eprintln("rules_blood runner: $e")
+            return 2u8
+        }
+    }
+
+    let rf = try { bazel.runfiles.Runfiles.create()? } catch {
+        bazel.runfiles.RunfilesError.NotFound { detail } => {
+            std.sys.Stdio.eprintln("rules_blood runner: runfiles init failed: $detail")
+            return 1u8
+        }
+        bazel.runfiles.RunfilesError.InvalidPath { path } => {
+            std.sys.Stdio.eprintln("rules_blood runner: invalid runfiles path '$path'")
+            return 1u8
+        }
+        bazel.runfiles.RunfilesError.Io { detail } => {
+            std.sys.Stdio.eprintln("rules_blood runner: runfiles I/O error: $detail")
+            return 1u8
+        }
+    }
+
+    let blood_abs = match resolve_path(rf, cfg.blood) {
+        .Ok(p) => p
+        .Err(e) => { std.sys.Stdio.eprintln("rules_blood runner: $e"); return 1u8 }
+    }
+    let std_store_abs = if cfg.is_path_toolchain || is_abs_path(cfg.std_store_sysroot) {
+        cfg.std_store_sysroot.clone()
+    } else {
+        let sysroot_abs = match resolve_path(rf, cfg.std_store_sysroot) {
+            .Ok(p) => p
+            .Err(e) => { std.sys.Stdio.eprintln("rules_blood runner: $e"); return 1u8 }
+        }
+        let parent_opt: Option<str> = try std.path.parent(sysroot_abs)
+        parent_opt ?? sysroot_abs
+    }
+    let manifest_abs = match resolve_path(rf, cfg.manifest) {
+        .Ok(p) => p
+        .Err(e) => { std.sys.Stdio.eprintln("rules_blood runner: $e"); return 1u8 }
+    }
+
+    let tmp_dir = try { std.r#test.TempDir.with_prefix("rules_blood_run_")? } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("rules_blood runner: cannot create temp dir: ${kind.message()}")
+            return 1u8
+        }
+    }
+    let work_root = tmp_dir.path()
+    defer {
+        std.r#test.TempDir.close_quiet(move tmp_dir)
+    }
+
+    let ws_dir = std.path.join(work_root, "ws")
+    let db_dir = std.path.join(work_root, "db")
+    let home_dir = std.path.join(work_root, "home")
+    let xdg_cache = std.path.join(work_root, "xdg_cache")
+    let xdg_state = std.path.join(work_root, "xdg_state")
+    let sub_tmp = std.path.join(work_root, "tmp")
+
+    let mk_err = try {
+        std.sys.Fs.make_dir_all(db_dir)?
+        std.sys.Fs.make_dir_all(home_dir)?
+        std.sys.Fs.make_dir_all(xdg_cache)?
+        std.sys.Fs.make_dir_all(xdg_state)?
+        std.sys.Fs.make_dir_all(sub_tmp)?
+        ""
+    } catch {
+        std.sys.IoError { kind, .. } => "cannot create work dirs: ${kind.message()}"
+    }
+    if !mk_err.is_empty() {
+        std.sys.Stdio.eprintln("rules_blood runner: $mk_err")
+        return 1u8
+    }
+
+    if stage_manifest_runfiles(rf, manifest_abs, ws_dir) is .Err(e) {
+        std.sys.Stdio.eprintln("rules_blood runner: $e")
+        return 1u8
+    }
+
+    let overrides: Vec<(str, str)> = [
+        ("HOME", home_dir),
+        ("XDG_CACHE_HOME", xdg_cache),
+        ("XDG_STATE_HOME", xdg_state),
+        ("TMPDIR", sub_tmp),
+        ("BLOOD_TOOLCHAIN", "local"),
+        ("BLOOD_TOOLCHAIN_AUTO", "0"),
+        ("BLOOD_OFFLINE", "1"),
+        ("BLOOD_CALLS", "off"),
+        ("BLOOD_STD_STORE", std_store_abs),
+    ]
+    let eff_path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+    if !cfg.cc.is_empty() {
+        match resolve_path(rf, cfg.cc) {
+            .Ok(p) => {
+                overrides.push(("BLOOD_CC", p.clone()))
+                let cc_dir: Option<str> = try std.path.parent(p)
+                if cc_dir is .Some(d) {
+                    if !d.is_empty() { eff_path = "$d:$eff_path" }
+                }
+            }
+            .Err(e) => { std.sys.Stdio.eprintln("rules_blood runner: $e"); return 1u8 }
+        }
+    }
+    if !cfg.ld.is_empty() {
+        match resolve_path(rf, cfg.ld) {
+            .Ok(p) => {
+                overrides.push(("BLOOD_LD", p.clone()))
+                let ld_dir: Option<str> = try std.path.parent(p)
+                if ld_dir is .Some(d) {
+                    if !d.is_empty() { eff_path = "$d:$eff_path" }
+                }
+                if is_lld_path(p) {
+                    let bin_dir = std.path.join(work_root, "bin")
+                    if setup_lld_shim(bin_dir, p) {
+                        eff_path = "$bin_dir:$eff_path"
+                        let prev_cp = std.sys.Env.var("COMPILER_PATH") ?? ""
+                        let eff_cp = if prev_cp.is_empty() { bin_dir } else { "$bin_dir:$prev_cp" }
+                        overrides.push(("COMPILER_PATH", eff_cp))
+                    }
+                }
+            }
+            .Err(e) => { std.sys.Stdio.eprintln("rules_blood runner: $e"); return 1u8 }
+        }
+    }
+    if !cfg.wasm_ld.is_empty() {
+        match resolve_path(rf, cfg.wasm_ld) {
+            .Ok(p) => {
+                overrides.push(("BLOOD_WASM_LD", p.clone()))
+                let wld_dir: Option<str> = try std.path.parent(p)
+                if wld_dir is .Some(d) {
+                    if !d.is_empty() { eff_path = "$d:$eff_path" }
+                }
+            }
+            .Err(e) => { std.sys.Stdio.eprintln("rules_blood runner: $e"); return 1u8 }
+        }
+    }
+    overrides.push(("PATH", eff_path))
+    if !cfg.cpu.is_empty() {
+        overrides.push(("BLOOD_CPU", cfg.cpu.clone()))
+    }
+    if !cfg.musl_sysroot.is_empty() {
+        match resolve_path(rf, cfg.musl_sysroot) {
+            .Ok(p) => overrides.push(("BLOOD_MUSL_SYSROOT", p))
+            .Err(e) => { std.sys.Stdio.eprintln("rules_blood runner: $e"); return 1u8 }
+        }
+    }
+    let inherited = std.sys.Env.vars()
+    let child_env = merge_child_env(inherited, overrides)
+
+    if cfg.kind == "lint" {
+        let args: Vec<str> = ["lint"]
+        for f in cfg.exec_flags { args.push(f.clone()) }
+        for f in extra_cli { args.push(f.clone()) }
+        args.push(cfg.target.clone())
+        return match run_blood(blood_abs, db_dir, ws_dir, child_env, args) {
+            .Ok((code, out_s, err_s)) => {
+                write_stdout_best_effort(out_s)
+                write_stderr_best_effort(err_s)
+                code
+            }
+            .Err(e) => { std.sys.Stdio.eprintln("rules_blood runner: $e"); 1u8 }
+        }
+    }
+
+    if cfg.kind == "bench" {
+        let args: Vec<str> = ["bench"]
+        for f in cfg.exec_flags { args.push(f.clone()) }
+        for f in extra_cli { args.push(f.clone()) }
+        args.push(cfg.target.clone())
+        return match run_blood(blood_abs, db_dir, ws_dir, child_env, args) {
+            .Ok((code, out_s, err_s)) => {
+                write_stdout_best_effort(out_s)
+                write_stderr_best_effort(err_s)
+                code
+            }
+            .Err(e) => { std.sys.Stdio.eprintln("rules_blood runner: $e"); 1u8 }
+        }
+    }
+
+    // kind == "test"
+    let shard_status = std.sys.Env.var("TEST_SHARD_STATUS_FILE") ?? ""
+    if !shard_status.is_empty() {
+        let touched = try {
+            std.sys.write_text(shard_status, "")?
+            true
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("rules_blood runner: failed to touch shard status file '$shard_status': ${kind.message()}")
+                false
+            }
+        }
+        let _ = touched
+    }
+
+    let test_only = std.sys.Env.var("TESTBRIDGE_TEST_ONLY") ?? ""
+    let xml_out = std.sys.Env.var("XML_OUTPUT_FILE") ?? ""
+    let total_shards = parse_u64_opt(std.sys.Env.var("TEST_TOTAL_SHARDS") ?? "") ?? 0u64
+    let shard_index = parse_u64_opt(std.sys.Env.var("TEST_SHARD_INDEX") ?? "") ?? 0u64
+
+    let shard_names: Vec<str> = []
+    let use_sharding = total_shards > 1u64
+    if use_sharding {
+        let list_args: Vec<str> = ["test", "--list", "--json"]
+        for f in cfg.select_flags { list_args.push(f.clone()) }
+        if !test_only.is_empty() {
+            list_args.push("-k")
+            list_args.push(test_only.clone())
+        }
+        list_args.push(cfg.target.clone())
+        let list_res = match run_blood(blood_abs, db_dir, ws_dir, child_env, list_args) {
+            .Ok(r) => r
+            .Err(e) => { std.sys.Stdio.eprintln("rules_blood runner: $e"); return 1u8 }
+        }
+        if list_res.0 != 0u8 && list_res.1.trim().is_empty() {
+            write_stderr_best_effort(list_res.2)
+            return list_res.0
+        }
+        shard_names = rules_blood.junit.select_shard_tests(list_res.1, shard_index, total_shards)
+        if shard_names.is_empty() {
+            write_stdout_best_effort("shard ${shard_index + 1u64}/$total_shards: 0 tests assigned\n")
+            if !xml_out.is_empty() {
+                let empty_xml = rules_blood.junit.format_empty_junit_xml(cfg.suite_name)
+                let wrote = try {
+                    std.sys.write_text(xml_out, empty_xml)?
+                    true
+                } catch {
+                    std.sys.IoError { kind, .. } => {
+                        std.sys.Stdio.eprintln("rules_blood runner: failed to write empty JUnit XML '$xml_out': ${kind.message()}")
+                        false
+                    }
+                }
+                let _ = wrote
+            }
+            return 0u8
+        }
+    }
+
+    let run_args: Vec<str> = ["test"]
+    if !xml_out.is_empty() {
+        run_args.push("--json")
+    }
+    if use_sharding {
+        run_args.push("--exact")
+        for tname in shard_names {
+            run_args.push("-k")
+            run_args.push(tname.clone())
+        }
+    } else {
+        for f in cfg.select_flags { run_args.push(f.clone()) }
+        if !test_only.is_empty() {
+            run_args.push("-k")
+            run_args.push(test_only.clone())
+        }
+    }
+    for f in cfg.exec_flags { run_args.push(f.clone()) }
+    for f in extra_cli { run_args.push(f.clone()) }
+    run_args.push(cfg.target.clone())
+
+    let run_res = match run_blood(blood_abs, db_dir, ws_dir, child_env, run_args) {
+        .Ok(r) => r
+        .Err(e) => { std.sys.Stdio.eprintln("rules_blood runner: $e"); return 1u8 }
+    }
+    if !xml_out.is_empty() {
+        let formatted = rules_blood.junit.format_blood_test_json(run_res.1, cfg.suite_name, run_res.2)
+        write_stdout_best_effort(formatted.summary)
+        try {
+            std.sys.write_text(xml_out, formatted.xml)?
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("rules_blood runner: failed to write JUnit XML '$xml_out': ${kind.message()}")
+            }
+        }
+    } else {
+        write_stdout_best_effort(run_res.1)
+        write_stderr_best_effort(run_res.2)
+    }
+    run_res.0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 1 {
+            std.sys.Stdio.eprintln("usage: blood_runner <config.json> [extra_args...]")
+            return 2u8
+        }
+        let config_path = args[0].clone()
+        let extra: Vec<str> = []
+        for i in 1..args.len() {
+            extra.push(args[i].clone())
+        }
+        execute_runner(config_path, extra)
+    }
+}

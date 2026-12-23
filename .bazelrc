@@ -1,0 +1,28 @@
+# Bazel configuration for rules_blood development and testing.
+
+common --enable_platform_specific_config
+common --test_output=errors
+
+# Strict Bazel 9 hygiene
+common --incompatible_disallow_empty_glob=false
+
+# Build mode flag aliases
+common --flag_alias=blood_mode=//blood/settings:mode
+common --flag_alias=blood_opt=//blood/settings:opt
+common --flag_alias=blood_lto=//blood/settings:lto
+common --flag_alias=blood_pgo=//blood/settings:pgo
+common --flag_alias=blood_sanitizer=//blood/settings:sanitizer
+common --flag_alias=blood_symbols=//blood/settings:symbols
+common --flag_alias=blood_cpu=//blood/settings:cpu
+common --flag_alias=blood_cc=//blood/settings:cc
+common --flag_alias=blood_worker=//blood/settings:use_worker
+common --flag_alias=blood_runner=//blood/settings:runner
+common --flag_alias=blood_version=@blood_toolchains//:version
+
+# Treat nested Bzlmod E2E workspaces and the standalone Go Gazelle sub-module
+# as deleted packages in the root workspace so root `//...` ignores them while
+# `rules_bazel_integration_test` can still glob their files as workspace inputs.
+build --deleted_packages=e2e/cli_matrix,e2e/gazelle,e2e/llvm_toolchain,e2e/smoke,gazelle,gazelle/blood
+query --deleted_packages=e2e/cli_matrix,e2e/gazelle,e2e/llvm_toolchain,e2e/smoke,gazelle,gazelle/blood
+
+try-import %workspace%/.bazelrc.user

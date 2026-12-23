@@ -1,0 +1,117 @@
+"""End-to-end Bazel integration tests driven by `rules_bazel_integration_test`."""
+
+load("@bazel_binaries//:defs.bzl", "bazel_binaries")
+load(
+    "@rules_bazel_integration_test//bazel_integration_test:defs.bzl",
+    "bazel_integration_test",
+    "integration_test_utils",
+)
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+
+sh_binary(
+    name = "e2e_runner",
+    srcs = ["run_e2e.sh"],
+    tags = ["manual"],
+)
+
+_INTEGRATION_TAGS = [
+    "no-sandbox",
+    "requires-network",
+] + integration_test_utils.DEFAULT_INTEGRATION_TEST_TAGS
+
+_INTEGRATION_ENV_INHERIT = [
+    "BAZELISK_HOME",
+    "RULES_BLOOD_REPO_CACHE",
+]
+
+bazel_integration_test(
+    name = "smoke_integration_test",
+    timeout = "moderate",
+    additional_env_inherit = _INTEGRATION_ENV_INHERIT,
+    bazel_binaries = bazel_binaries,
+    bazel_version = bazel_binaries.versions.current,
+    env = {"E2E_SUITE": "smoke"},
+    tags = _INTEGRATION_TAGS,
+    test_runner = ":e2e_runner",
+    workspace_files = [
+        "//:all_files",
+        "//:e2e_smoke_files",
+    ],
+    workspace_path = "e2e/smoke",
+)
+
+bazel_integration_test(
+    name = "llvm_toolchain_integration_test",
+    timeout = "moderate",
+    additional_env_inherit = _INTEGRATION_ENV_INHERIT,
+    bazel_binaries = bazel_binaries,
+    bazel_version = bazel_binaries.versions.current,
+    env = {"E2E_SUITE": "llvm_toolchain"},
+    tags = _INTEGRATION_TAGS,
+    test_runner = ":e2e_runner",
+    workspace_files = [
+        "//:all_files",
+        "//:e2e_llvm_toolchain_files",
+    ],
+    workspace_path = "e2e/llvm_toolchain",
+)
+
+bazel_integration_test(
+    name = "gazelle_integration_test",
+    timeout = "moderate",
+    additional_env_inherit = _INTEGRATION_ENV_INHERIT,
+    bazel_binaries = bazel_binaries,
+    bazel_version = bazel_binaries.versions.current,
+    env = {"E2E_SUITE": "gazelle"},
+    tags = _INTEGRATION_TAGS,
+    test_runner = ":e2e_runner",
+    workspace_files = [
+        "//:all_files",
+        "//:e2e_gazelle_files",
+        "//:gazelle_files",
+    ],
+    workspace_path = "e2e/gazelle",
+)
+
+bazel_integration_test(
+    name = "cli_matrix_integration_test",
+    timeout = "moderate",
+    additional_env_inherit = _INTEGRATION_ENV_INHERIT,
+    bazel_binaries = bazel_binaries,
+    bazel_version = bazel_binaries.versions.current,
+    env = {"E2E_SUITE": "cli_matrix"},
+    tags = _INTEGRATION_TAGS,
+    test_runner = ":e2e_runner",
+    workspace_files = [
+        "//:all_files",
+        "//:e2e_cli_matrix_files",
+    ],
+    workspace_path = "e2e/cli_matrix",
+)
+
+bazel_integration_test(
+    name = "gazelle_plugin_integration_test",
+    timeout = "moderate",
+    additional_env_inherit = _INTEGRATION_ENV_INHERIT,
+    bazel_binaries = bazel_binaries,
+    bazel_version = bazel_binaries.versions.current,
+    env = {"E2E_SUITE": "gazelle_plugin"},
+    tags = _INTEGRATION_TAGS,
+    test_runner = ":e2e_runner",
+    workspace_files = [
+        "//:gazelle_files",
+    ],
+    workspace_path = "gazelle",
+)
+
+test_suite(
+    name = "integration_tests",
+    tags = integration_test_utils.DEFAULT_INTEGRATION_TEST_TAGS,
+    tests = [
+        ":cli_matrix_integration_test",
+        ":gazelle_integration_test",
+        ":gazelle_plugin_integration_test",
+        ":llvm_toolchain_integration_test",
+        ":smoke_integration_test",
+    ],
+)

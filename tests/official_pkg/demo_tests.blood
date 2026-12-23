@@ -1,0 +1,17 @@
+namespace official_pkg_demo
+
+test "parses CSV and TOML using official Blood first-party packages" {
+    let data = std.bytes.of_str("name,score\nada,100\n")
+    let opts = csv.Options.rfc4180()
+    let cur = csv.Cursor.new(0, 1)
+    let rec = csv.OwnedRecord.new()
+    let rows: u64 = 0
+    while cur.next_record(data, opts, mut rec)? is .Some(_) {
+        rows += 1
+    }
+    assert rows == 2
+
+    let doc = toml.parse("title = 'rules_blood'\nversion = 9\n")?
+    assert (doc.get_str("title") ?? "") == "rules_blood"
+    assert (doc.get_int("version") ?? 0) == 9
+}

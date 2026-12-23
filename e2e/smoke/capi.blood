@@ -1,0 +1,6 @@
+namespace smoke_capi;
+
+@export("smoke_mul")
+pub fn smoke_mul(a: i32, b: i32) -> i32 {
+    a * b
+}

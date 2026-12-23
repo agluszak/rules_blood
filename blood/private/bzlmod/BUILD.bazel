@@ -1,0 +1,33 @@
+"""Private Bzlmod extension implementations for rules_blood."""
+
+load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+
+package(default_visibility = ["//blood:__subpackages__"])
+
+bzl_library(
+    name = "blood",
+    srcs = ["blood.bzl"],
+    deps = [
+        "//blood/private:platforms",
+        "//blood/private/common:semver",
+        "//blood/private/repo:blood_repository",
+        "//blood/private/repo:toolchains_repo",
+        "@bazel_skylib//lib:sets",
+    ],
+)
+
+bzl_library(
+    name = "blood_packages",
+    srcs = ["blood_packages.bzl"],
+    deps = [
+        "//blood/private/common:blood_data_parser",
+        "//blood/private/common:semver",
+        "//blood/private/repo:blood_packages_repo",
+    ],
+)
+
+filegroup(
+    name = "all_files",
+    srcs = glob(["*"]),
+    visibility = ["//blood/private:__pkg__"],
+)

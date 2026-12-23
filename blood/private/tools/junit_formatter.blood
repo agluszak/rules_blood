@@ -1,0 +1,310 @@
+/// Converts `blood test --json` output into JUnit XML (`XML_OUTPUT_FILE`) and
+/// prints a concise human-readable test summary to stdout.
+namespace rules_blood.junit
+
+pub struct FormattedResult {
+    pub xml: str
+    pub summary: str
+}
+
+priv fn xml_escape(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '&' {
+            out.push_str("&amp;")
+        } else if b == '<' {
+            out.push_str("&lt;")
+        } else if b == '>' {
+            out.push_str("&gt;")
+        } else if b == '"' {
+            out.push_str("&quot;")
+        } else if b == '\'' {
+            out.push_str("&apos;")
+        } else if b < 32u8 && b != '\t' && b != '\n' && b != '\r' {
+            // Strip illegal XML 1.0 control characters.
+            out.push_byte('?')
+        } else {
+            out.push_byte(b)
+        }
+    }
+    let converted: Option<str> = try out.to_str()
+    converted ?? s.clone()
+}
+
+priv fn field_str(obj: std.json.Value, key: str) -> str {
+    match obj.get_view(key) {
+        .Some(v) => v.as_str() ?? ""
+        .None => ""
+    }
+}
+
+priv fn field_u64(obj: std.json.Value, key: str) -> u64 {
+    match obj.get_view(key) {
+        .Some(v) => v.as_u64() ?? 0u64
+        .None => 0u64
+    }
+}
+
+priv fn split_classname_and_test(full_name: str, fallback_suite: str) -> (str, str) {
+    let dot = try { Option<u64>.Some(full_name.find(".")?) } catch { NotFound {} => Option<u64>.None }
+    match dot {
+        .Some(idx) => (full_name[0..idx].clone(), full_name[idx + 1..full_name.len()].clone())
+        .None => (fallback_suite.clone(), full_name.clone())
+    }
+}
+
+priv fn append_testcase(mut xml: std.bytes.Bytes, mut summary: std.bytes.Bytes, choice: std.json.Value, suite_name: str) {
+    let full_name = field_str(choice, "name")
+    let (classname, test_name) = split_classname_and_test(full_name, suite_name)
+    let refusal = field_str(choice, "refusal")
+    let engine = field_str(choice, "engine")
+
+    xml.push_str("    <testcase classname=\"")
+    xml.push_str(xml_escape(classname))
+    xml.push_str("\" name=\"")
+    xml.push_str(xml_escape(test_name))
+    xml.push_str("\">\n")
+
+    if !refusal.is_empty() {
+        summary.push_str("REFUSED ")
+        summary.push_str(full_name)
+        summary.push_str("\n  ")
+        summary.push_str(refusal)
+        summary.push_str("\n")
+
+        xml.push_str("      <error message=\"test refused\">")
+        xml.push_str(xml_escape(refusal))
+        xml.push_str("</error>\n")
+        xml.push_str("    </testcase>\n")
+        return
+    }
+
+    match choice.get_view("observation") {
+        .Some(obs) if !obs.is_null() => {
+            let stop = field_str(obs, "stop")
+            let detail = field_str(obs, "detail")
+            let out_txt = field_str(obs, "stdout")
+            let err_txt = field_str(obs, "stderr")
+            let rerun = field_str(obs, "rerun")
+
+            if stop == "Complete" {
+                summary.push_str("PASS ")
+                summary.push_str(full_name)
+                if !engine.is_empty() {
+                    summary.push_str(" [")
+                    summary.push_str(engine)
+                    summary.push_str("]")
+                }
+                summary.push_str("\n")
+            } else if stop == "Skipped" {
+                summary.push_str("SKIP ")
+                summary.push_str(full_name)
+                summary.push_str("\n")
+                xml.push_str("      <skipped/>\n")
+            } else {
+                summary.push_str("FAIL ")
+                summary.push_str(full_name)
+                summary.push_str(" (")
+                summary.push_str(stop)
+                summary.push_str(")\n")
+                if !detail.is_empty() {
+                    summary.push_str("  ")
+                    summary.push_str(detail)
+                    if !detail.ends_with("\n") {
+                        summary.push_str("\n")
+                    }
+                }
+                if !rerun.is_empty() {
+                    summary.push_str("  rerun: ")
+                    summary.push_str(rerun)
+                    summary.push_str("\n")
+                }
+
+                let body = if !rerun.is_empty() { "$detail\nrerun: $rerun" } else { detail.clone() }
+                xml.push_str("      <failure message=\"")
+                xml.push_str(xml_escape(stop))
+                xml.push_str("\">")
+                xml.push_str(xml_escape(body))
+                xml.push_str("</failure>\n")
+            }
+
+            if !out_txt.is_empty() {
+                summary.push_str(out_txt)
+                if !out_txt.ends_with("\n") { summary.push_str("\n") }
+                xml.push_str("      <system-out>")
+                xml.push_str(xml_escape(out_txt))
+                xml.push_str("</system-out>\n")
+            }
+            if !err_txt.is_empty() {
+                summary.push_str(err_txt)
+                if !err_txt.ends_with("\n") { summary.push_str("\n") }
+                xml.push_str("      <system-err>")
+                xml.push_str(xml_escape(err_txt))
+                xml.push_str("</system-err>\n")
+            }
+        }
+        _ => {
+            summary.push_str("SKIP ")
+            summary.push_str(full_name)
+            summary.push_str("\n")
+            xml.push_str("      <skipped/>\n")
+        }
+    }
+
+    xml.push_str("    </testcase>\n")
+}
+
+/// Format a `blood test --json` document into JUnit XML and human summary text.
+pub fn format_blood_test_json(json_text: str, suite_name: str, stderr_text: str) -> FormattedResult {
+    let parsed_opt = try { Option<std.json.Value>.Some(std.json.Value.parse(json_text.trim())?) } catch {
+        std.json.Bad { .. } => Option<std.json.Value>.None
+    }
+
+    let .Some(root) = parsed_opt else {
+        let msg = if !stderr_text.trim().is_empty() {
+            stderr_text.trim()
+        } else if !json_text.trim().is_empty() {
+            json_text.trim()
+        } else {
+            "blood test exited without JSON output"
+        }
+        let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n  <testsuite name=\"${xml_escape(suite_name)}\" tests=\"1\" failures=\"0\" errors=\"1\" skipped=\"0\">\n    <testcase classname=\"${xml_escape(suite_name)}\" name=\"blood_test\">\n      <error message=\"blood test failed\">${xml_escape(msg)}</error>\n    </testcase>\n  </testsuite>\n</testsuites>\n"
+        return FormattedResult { xml, summary: "$msg\n" }
+    }
+
+    if root.get_view("choices") is .None {
+        let err_msg = field_str(root, "error")
+        let want_msg = field_str(root, "want")
+        let msg_field = field_str(root, "message")
+        let detail = if !want_msg.is_empty() && !err_msg.is_empty() {
+            "$err_msg: $want_msg"
+        } else if !msg_field.is_empty() {
+            msg_field
+        } else if !err_msg.is_empty() {
+            err_msg
+        } else if !stderr_text.trim().is_empty() {
+            stderr_text.trim()
+        } else {
+            json_text.trim()
+        }
+        let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n  <testsuite name=\"${xml_escape(suite_name)}\" tests=\"1\" failures=\"0\" errors=\"1\" skipped=\"0\">\n    <testcase classname=\"${xml_escape(suite_name)}\" name=\"blood_test\">\n      <error message=\"blood test error\">${xml_escape(detail)}</error>\n    </testcase>\n  </testsuite>\n</testsuites>\n"
+        return FormattedResult { xml, summary: "$detail\n" }
+    }
+
+    let passed = field_u64(root, "passed")
+    let failed = field_u64(root, "failed")
+    let skipped = field_u64(root, "skipped")
+    let refused = field_u64(root, "refused")
+    let picked = field_u64(root, "picked")
+
+    let xml = std.bytes.Bytes.new()
+    let summary = std.bytes.Bytes.new()
+
+    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    xml.push_str("<testsuites>\n")
+    xml.push_str("  <testsuite name=\"")
+    xml.push_str(xml_escape(suite_name))
+    xml.push_str("\" tests=\"")
+    xml.push_u64(picked)
+    xml.push_str("\" failures=\"")
+    xml.push_u64(failed)
+    xml.push_str("\" errors=\"")
+    xml.push_u64(refused)
+    xml.push_str("\" skipped=\"")
+    xml.push_u64(skipped)
+    xml.push_str("\">\n")
+
+    let choice_names = Set.new<str>()
+    if root.get_view("choices") is .Some(choices_val) {
+        if choices_val is .List { items } {
+            for i in 0..items.len() {
+                let item = items.get(i)
+                let _ = choice_names.insert(field_str(item, "name"))
+                append_testcase(mut xml, mut summary, item, suite_name)
+            }
+        }
+    }
+
+    if root.get_view("refusals") is .Some(ref_val) {
+        if ref_val is .List { items } {
+            for i in 0..items.len() {
+                let r = items.get(i)
+                let rname = field_str(r, "name")
+                if choice_names.contains(rname) { continue }
+                let why = field_str(r, "why")
+                let (classname, test_name) = split_classname_and_test(rname, suite_name)
+                summary.push_str("REFUSED ")
+                summary.push_str(rname)
+                summary.push_str("\n  ")
+                summary.push_str(why)
+                summary.push_str("\n")
+                xml.push_str("    <testcase classname=\"")
+                xml.push_str(xml_escape(classname))
+                xml.push_str("\" name=\"")
+                xml.push_str(xml_escape(test_name))
+                xml.push_str("\">\n      <error message=\"refused\">")
+                xml.push_str(xml_escape(why))
+                xml.push_str("</error>\n    </testcase>\n")
+            }
+        }
+    }
+
+    xml.push_str("  </testsuite>\n")
+    xml.push_str("</testsuites>\n")
+
+    summary.push_str("summary: picked=")
+    summary.push_u64(picked)
+    summary.push_str(" passed=")
+    summary.push_u64(passed)
+    summary.push_str(" failed=")
+    summary.push_u64(failed)
+    summary.push_str(" skipped=")
+    summary.push_u64(skipped)
+    summary.push_str(" refused=")
+    summary.push_u64(refused)
+    summary.push_str("\n")
+
+    if !stderr_text.trim().is_empty() {
+        summary.push_str(stderr_text)
+        if !stderr_text.ends_with("\n") {
+            summary.push_str("\n")
+        }
+    }
+
+    let xml_opt: Option<str> = try xml.to_str()
+    let sum_opt: Option<str> = try summary.to_str()
+    FormattedResult { xml: xml_opt ?? "", summary: sum_opt ?? "" }
+}
+
+/// Select test names assigned to `shard_index` out of `total_shards` from `blood test --list --json`.
+pub fn select_shard_tests(json_text: str, shard_index: u64, total_shards: u64) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    if total_shards == 0u64 {
+        return out
+    }
+    let parsed_opt = try { Option<std.json.Value>.Some(std.json.Value.parse(json_text.trim())?) } catch {
+        std.json.Bad { .. } => Option<std.json.Value>.None
+    }
+    let .Some(root) = parsed_opt else {
+        return out
+    }
+    if root.get_view("choices") is .Some(choices_val) {
+        if choices_val is .List { items } {
+            for i in 0..items.len() {
+                if (i % total_shards) == shard_index {
+                    let name = field_str(items.get(i), "name")
+                    if !name.is_empty() {
+                        out.push(name)
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Format an empty passing JUnit XML suite (e.g. for a shard with zero assigned tests).
+pub fn format_empty_junit_xml(suite_name: str) -> str {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n  <testsuite name=\"${xml_escape(suite_name)}\" tests=\"0\" failures=\"0\" errors=\"0\" skipped=\"0\">\n  </testsuite>\n</testsuites>\n"
+}

@@ -1,0 +1,10 @@
+load("@gazelle//:def.bzl", "gazelle")
+
+# gazelle:resolve blood csv @blood_packages//:csv
+# gazelle:blood_search pkg
+# gazelle:blood_test_size small
+
+gazelle(
+    name = "gazelle",
+    gazelle = "@rules_blood_gazelle_plugin//:gazelle_bin",
+)

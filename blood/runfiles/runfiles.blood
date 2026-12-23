@@ -1,0 +1,285 @@
+/// Bazel runfiles lookup library for Blood binaries and tests.
+///
+/// Implements the standard Bazel runfiles resolution algorithm:
+/// 1. `RUNFILES_MANIFEST_FILE` (or `<argv0>.runfiles_manifest`)
+/// 2. `RUNFILES_DIR` / `TEST_SRCDIR` (or `<argv0>.runfiles`)
+/// 3. Bzlmod repository mapping via `_repo_mapping`
+namespace bazel.runfiles
+
+/// Structured failure returned when runfiles cannot be located or resolved.
+@derive(Eq, Show)
+pub enum RunfilesError {
+    NotFound { detail: str }
+    InvalidPath { path: str }
+    Io { detail: str }
+}
+
+/// Handle for resolving Bazel `rlocationpath` strings to filesystem paths.
+pub struct Runfiles {
+    priv dir: str
+    priv manifest_path: str
+    priv manifest: Map<str, str>
+    priv repo_mapping: Map<str, str>
+    priv source_repo: str
+}
+
+priv fn fs_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn read_text_or_fail(path: str) -> str needs { std.sys.Fs } fails { RunfilesError } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => fail .Io { detail: "cannot read '$path': ${kind.message()}" }
+        std.Malformed { .. } => fail .Io { detail: "invalid UTF-8 in '$path'" }
+    }
+}
+
+priv fn unescape_manifest_part(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '\\' && i + 1 < s.len() {
+            let next = s.byte(i + 1)
+            if next == 's' {
+                out.push_byte(' ')
+                i += 2
+                continue
+            } else if next == 'n' {
+                out.push_byte('\n')
+                i += 2
+                continue
+            } else if next == 'b' {
+                out.push_byte('\\')
+                i += 2
+                continue
+            }
+        }
+        out.push_byte(b)
+        i += 1
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => s.clone() }
+}
+
+priv fn parse_manifest(text: str) -> Map<str, str> {
+    let entries = Map.new<str, str>()
+    for raw_line in text.lines() {
+        let line = if raw_line.ends_with("\r") { raw_line[0..raw_line.len() - 1].clone() } else { raw_line }
+        if line.is_empty() { continue }
+        if line.starts_with(" ") {
+            let rest = line[1..line.len()].clone()
+            let sp = try { Option<u64>.Some(rest.find(" ")?) } catch { NotFound {} => Option<u64>.None }
+            if sp is .Some(idx) {
+                let key = unescape_manifest_part(rest[0..idx].clone())
+                let val = unescape_manifest_part(rest[idx + 1..rest.len()].clone())
+                entries.insert(move key, move val)
+            }
+        } else {
+            let sp = try { Option<u64>.Some(line.find(" ")?) } catch { NotFound {} => Option<u64>.None }
+            if sp is .Some(idx) {
+                let key = line[0..idx].clone()
+                let val = line[idx + 1..line.len()].clone()
+                entries.insert(move key, move val)
+            }
+        }
+    }
+    entries
+}
+
+priv fn parse_repo_mapping(text: str) -> Map<str, str> {
+    let mapping = Map.new<str, str>()
+    for raw_line in text.lines() {
+        let line = if raw_line.ends_with("\r") { raw_line[0..raw_line.len() - 1].clone() } else { raw_line }
+        if line.is_empty() { continue }
+        let parts = line.split(",")
+        if parts.len() >= 3 {
+            let key = "${parts[0]},${parts[1]}"
+            mapping.insert(move key, parts[2].clone())
+        }
+    }
+    mapping
+}
+
+priv fn load_repo_mapping(dir: str, manifest: Map<str, str>) -> Map<str, str> needs { std.sys.Fs } {
+    let mapping_path = if !manifest.is_empty() {
+        manifest.lookup("_repo_mapping") ?? ""
+    } else if !dir.is_empty() {
+        std.path.join(dir, "_repo_mapping")
+    } else {
+        ""
+    }
+    if mapping_path.is_empty() || !fs_exists(mapping_path) {
+        return Map.new<str, str>()
+    }
+    let text = try { std.sys.Fs.read_text(mapping_path)? } catch {
+        std.sys.IoError { .. } => return Map.new<str, str>()
+        std.Malformed { .. } => return Map.new<str, str>()
+    }
+    parse_repo_mapping(text)
+}
+
+priv fn is_abs_path(p: str) -> bool {
+    if p.starts_with("/") || p.starts_with("\\") { return true }
+    p.len() >= 3 && p.byte(1) == ':' && (p.byte(2) == '/' || p.byte(2) == '\\')
+}
+
+priv fn has_parent_segment(p: str) -> bool {
+    for seg in p.split("/") {
+        if seg == ".." { return true }
+    }
+    false
+}
+
+/// Create a `Runfiles` handle from a manifest file path.
+pub fn Runfiles.from_manifest_file(path: str, source_repo: str = "") -> Runfiles needs { std.sys.Fs } fails { RunfilesError } {
+    if !fs_exists(path) {
+        fail .NotFound { detail: "runfiles manifest not found: $path" }
+    }
+    let text = read_text_or_fail(path)?
+    let manifest = parse_manifest(text)
+    let repo_mapping = load_repo_mapping("", manifest)
+    Runfiles {
+        dir: "",
+        manifest_path: path.clone(),
+        manifest,
+        repo_mapping,
+        source_repo: source_repo.clone(),
+    }
+}
+
+/// Create a `Runfiles` handle from a runfiles directory path.
+pub fn Runfiles.from_directory(dir: str, source_repo: str = "") -> Runfiles needs { std.sys.Fs } fails { RunfilesError } {
+    if !fs_exists(dir) {
+        fail .NotFound { detail: "runfiles directory not found: $dir" }
+    }
+    let empty_manifest = Map.new<str, str>()
+    let repo_mapping = load_repo_mapping(dir, empty_manifest)
+    Runfiles {
+        dir: dir.clone(),
+        manifest_path: "",
+        manifest: empty_manifest,
+        repo_mapping,
+        source_repo: source_repo.clone(),
+    }
+}
+
+/// Discover runfiles using standard Bazel environment variables (`RUNFILES_MANIFEST_FILE`,
+/// `RUNFILES_DIR`, `TEST_SRCDIR`) and optional `argv0` fallback paths.
+pub fn Runfiles.create_for(argv0: str, source_repo: str = "") -> Runfiles needs { std.sys.Env, std.sys.Fs } fails { RunfilesError } {
+    let manifest_env = std.sys.Env.var("RUNFILES_MANIFEST_FILE") ?? ""
+    if !manifest_env.is_empty() && fs_exists(manifest_env) {
+        return Runfiles.from_manifest_file(manifest_env, source_repo)?
+    }
+
+    let dir_env = std.sys.Env.var("RUNFILES_DIR") ?? ""
+    if !dir_env.is_empty() && fs_exists(dir_env) {
+        return Runfiles.from_directory(dir_env, source_repo)?
+    }
+
+    let test_srcdir = std.sys.Env.var("TEST_SRCDIR") ?? ""
+    if !test_srcdir.is_empty() && fs_exists(test_srcdir) {
+        return Runfiles.from_directory(test_srcdir, source_repo)?
+    }
+
+    if !argv0.is_empty() {
+        let cand_manifest = "${argv0}.runfiles_manifest"
+        if fs_exists(cand_manifest) {
+            return Runfiles.from_manifest_file(cand_manifest, source_repo)?
+        }
+        let cand_dir = "${argv0}.runfiles"
+        if fs_exists(cand_dir) {
+            return Runfiles.from_directory(cand_dir, source_repo)?
+        }
+    }
+
+    fail .NotFound { detail: "unable to locate Bazel runfiles via RUNFILES_MANIFEST_FILE, RUNFILES_DIR, TEST_SRCDIR, or argv0" }
+}
+
+/// Discover runfiles for the current process (defaults `source_repo` to `""`, the main repository).
+pub fn Runfiles.create(source_repo: str = "") -> Runfiles needs { std.sys.Env, std.sys.Fs } fails { RunfilesError } {
+    Runfiles.create_for("", source_repo)?
+}
+
+/// Return a copy of `rf` scoped to a different Bzlmod caller repository name.
+pub fn Runfiles.with_source_repo(rf: Runfiles, source_repo: str) -> Runfiles {
+    Runfiles {
+        dir: rf.dir.clone(),
+        manifest_path: rf.manifest_path.clone(),
+        manifest: rf.manifest.clone(),
+        repo_mapping: rf.repo_mapping.clone(),
+        source_repo: source_repo.clone(),
+    }
+}
+
+priv fn remap_repo(rf: Runfiles, path: str) -> str {
+    let slash = try { Option<u64>.Some(path.find("/")?) } catch { NotFound {} => Option<u64>.None }
+    let .Some(idx) = slash else { return path.clone() }
+    let apparent = path[0..idx].clone()
+    let rest = path[idx + 1..path.len()].clone()
+    let key = "${rf.source_repo},$apparent"
+    match rf.repo_mapping.lookup(key) {
+        .Some(canonical) => "$canonical/$rest"
+        .None => path.clone()
+    }
+}
+
+priv fn manifest_lookup(manifest: Map<str, str>, key: str) -> Option<str> {
+    if manifest.lookup(key) is .Some(hit) {
+        return .Some(hit)
+    }
+    // Support directory/tree-artifact prefix lookups per Bazel runfiles spec.
+    let prefix = key.clone()
+    let suffix = ""
+    while true {
+        let parent_opt = try { Option<str>.Some(std.path.parent(prefix)?) } catch { NotFound {} => Option<str>.None }
+        let .Some(parent) = parent_opt else { break }
+        if parent == prefix || parent.is_empty() || parent == "." || parent == "/" { break }
+        let tail_start = parent.len() + 1
+        if tail_start > prefix.len() { break }
+        let seg = prefix[tail_start..prefix.len()].clone()
+        suffix = if suffix.is_empty() { seg } else { "$seg/$suffix" }
+        if manifest.lookup(parent) is .Some(base_path) {
+            return .Some(std.path.join(base_path, suffix))
+        }
+        prefix = parent
+    }
+    .None
+}
+
+/// Resolve a Bazel runfiles path (e.g. `$(rlocationpath //pkg:data)`) to a filesystem path.
+pub fn Runfiles.rlocation(rf: Runfiles, path: str) -> str fails { RunfilesError } {
+    if path.is_empty() {
+        fail .InvalidPath { path: path.clone() }
+    }
+    if is_abs_path(path) {
+        return path.clone()
+    }
+    if path.starts_with("../") || has_parent_segment(path) {
+        fail .InvalidPath { path: path.clone() }
+    }
+
+    let mapped = remap_repo(rf, path)
+    if !rf.manifest.is_empty() {
+        match manifest_lookup(rf.manifest, mapped) {
+            .Some(resolved) => return resolved
+            .None => fail .NotFound { detail: "runfile '$mapped' not present in manifest" }
+        }
+    }
+    if !rf.dir.is_empty() {
+        return std.path.join(rf.dir, mapped)
+    }
+    fail .NotFound { detail: "runfiles handle has neither directory nor manifest" }
+}
+
+/// Environment variables to propagate runfiles discovery to child processes.
+pub fn Runfiles.env_vars(rf: Runfiles) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if !rf.manifest_path.is_empty() {
+        out.push(("RUNFILES_MANIFEST_FILE", rf.manifest_path.clone()))
+        out.push(("RUNFILES_MANIFEST_ONLY", "1"))
+    }
+    if !rf.dir.is_empty() {
+        out.push(("RUNFILES_DIR", rf.dir.clone()))
+    }
+    out
+}

@@ -1,0 +1,37 @@
+namespace greeter;
+
+priv fn count_csv_rows(text: str) -> u64 fails { csv.Error } {
+    let data = std.bytes.of_str(text)
+    let opts = csv.Options.rfc4180()
+    let cur = csv.Cursor.new(0, 1)
+    let rec = csv.OwnedRecord.new()
+    let rows: u64 = 0
+    while cur.next_record(data, opts, mut rec)? is .Some(_) {
+        rows += 1
+    }
+    rows
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, bazel.runfiles.RunfilesError, csv.Error } {
+    let rf = bazel.runfiles.Runfiles.create()?
+    let rloc = std.sys.Env.var("BANNER_RLOC") ?? ""
+    let banner_path = rf.rlocation(rloc)?
+    let banner = std.sys.Fs.read_text(banner_path)?
+    let rows = count_csv_rows("10,11\n")?
+    let sum = smoke_math.add_scaled(10, 11)
+    assert rows == 1u64
+    assert sum == 42
+    std.sys.Stdio.write_out("sum=$sum banner=$banner")?
+}
+
+test "greeter reads runfile and parses csv" {
+    provide { std.sys.Host } {
+        let rf = bazel.runfiles.Runfiles.create()?
+        let rloc = std.sys.Env.var("BANNER_RLOC") ?? ""
+        let path = rf.rlocation(rloc)?
+        let text = std.sys.Fs.read_text(path)?
+        assert text.contains("external rules_blood consumer")
+        assert count_csv_rows("a,b\n1,2\n")? == 2u64
+        assert smoke_math.add_scaled(3, 4) == 14
+    }
+}

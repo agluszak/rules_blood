@@ -1,0 +1,72 @@
+"""Build mode config_settings for `select()` on Blood build profile."""
+
+load("@bazel_skylib//lib:selects.bzl", "selects")
+
+config_setting(
+    name = "_dev_explicit",
+    flag_values = {
+        "//blood/settings:mode": "dev",
+    },
+)
+
+config_setting(
+    name = "_dev_auto_dbg",
+    flag_values = {
+        "//blood/settings:mode": "auto",
+    },
+    values = {
+        "compilation_mode": "dbg",
+    },
+)
+
+config_setting(
+    name = "_dev_auto_fastbuild",
+    flag_values = {
+        "//blood/settings:mode": "auto",
+    },
+    values = {
+        "compilation_mode": "fastbuild",
+    },
+)
+
+selects.config_setting_group(
+    name = "dev",
+    match_any = [
+        ":_dev_explicit",
+        ":_dev_auto_dbg",
+        ":_dev_auto_fastbuild",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "_release_explicit",
+    flag_values = {
+        "//blood/settings:mode": "release",
+    },
+)
+
+config_setting(
+    name = "_release_auto_opt",
+    flag_values = {
+        "//blood/settings:mode": "auto",
+    },
+    values = {
+        "compilation_mode": "opt",
+    },
+)
+
+selects.config_setting_group(
+    name = "release",
+    match_any = [
+        ":_release_explicit",
+        ":_release_auto_opt",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "all_files",
+    srcs = glob(["*"]),
+    visibility = ["//blood/config:__pkg__"],
+)

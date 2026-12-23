@@ -1,0 +1,67 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//blood:defs.bzl", "blood_binary", "blood_shared_library")
+
+blood_shared_library(
+    name = "plugin_dylib",
+    package_name = "plug",
+    srcs = ["plugin.blood"],
+    emit = "dylib",
+    ffi_symbols = [
+        "plug_add",
+        "plug_arena",
+        "plug_tid",
+    ],
+    state_type = "plug.State",
+    target_scope = "plug.main",
+)
+
+filegroup(
+    name = "plugin_lib",
+    srcs = [":plugin_dylib"],
+    output_group = "library",
+)
+
+filegroup(
+    name = "plugin_state_abi",
+    srcs = [":plugin_dylib"],
+    output_group = "state_abi",
+)
+
+blood_binary(
+    name = "host",
+    package_name = "host",
+    srcs = ["host.blood"],
+    c_srcs = ["shim.c"],
+    caps = [
+        "Env",
+        "Stdio",
+    ],
+    entry = "host.main",
+    export_rt = True,
+    ffi_symbols = ["run_plug_e2e"],
+    libs = select({
+        "@platforms//os:linux": ["dl"],
+        "//conditions:default": [],
+    }),
+)
+
+sh_test(
+    name = "dylib_hotreload_test",
+    size = "small",
+    srcs = ["verify_hotreload.sh"],
+    args = [
+        "$(location :host)",
+        "$(location :plugin_lib)",
+        "$(location :plugin_state_abi)",
+    ],
+    data = [
+        ":host",
+        ":plugin_lib",
+        ":plugin_state_abi",
+    ],
+    target_compatible_with = select({
+        "@platforms//os:linux": [],
+        "@platforms//os:macos": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)

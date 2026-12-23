@@ -1,0 +1,9 @@
+namespace math
+
+priv fn double_val(x: i64) -> i64 {
+    x * 2
+}
+
+pub fn add_doubled(a: i64, b: i64) -> i64 {
+    double_val(a) + b
+}

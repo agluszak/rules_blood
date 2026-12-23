@@ -1,0 +1,33 @@
+"""BloodPackageInfo provider."""
+
+BloodPackageInfo = provider(
+    doc = "Metadata and transitive closure for a Blood package target.",
+    fields = {
+        "name": "str: Blood package name declared in `package.blood` (e.g. `mylib` or `ui.app`).",
+        "owner": "Label: Bazel label of the target that produced this package.",
+        "package_dir": "str: Workspace-relative directory name under `pkgs/` in the staged Blood workspace.",
+        "bazel_package": "str: Bazel package path (`ctx.label.package`) used to compute package-relative source paths.",
+        "src_root": "str: Optional relative source subdirectory (`src:` field in `package.blood`).",
+        "srcs": "depset[File]: Direct `.blood` source files belonging to this package.",
+        "c_srcs": "depset[File]: Direct C/ObjC source files compiled through Blood FFI `Link.c_sources`.",
+        "c_hdrs": "depset[File]: Direct C/ObjC header files staged alongside `c_srcs`.",
+        "extra_srcs": "depset[File]: Additional compile-time files staged inside this package.",
+        "manifest": "File | None: Optional user-provided `package.blood` file; generated automatically when `None`.",
+        "caps": "tuple[str, ...] | None: Allowed Blood capabilities (`None` means unconstrained/derived; `()` means pure).",
+        "test_caps": "tuple[str, ...] | None: Additional Blood capabilities allowed for tests (`None` means omitted).",
+        "ffi_symbols": "tuple[str, ...]: Allowed FFI symbol names or trailing-`*` globs.",
+        "allow_libc": "bool: Whether to emit an empty `Ffi {}` block permitting `std.os.Libc` without extra symbols.",
+        "c_flags": "tuple[str, ...]: C compiler flags for `Ffi.common.c_flags`.",
+        "include_dirs": "tuple[str, ...]: Package-relative include directories for `Ffi.common.include_dirs`.",
+        "libs": "tuple[str, ...]: Native library names for `Ffi.common.libs`.",
+        "lib_dirs": "tuple[str, ...]: Package-relative library search directories for `Ffi.common.lib_dirs`.",
+        "frameworks": "tuple[str, ...]: Apple framework names for `Ffi.common.frameworks`.",
+        "ld_flags": "tuple[str, ...]: Linker flags for `Ffi.common.ld_flags`.",
+        "has_ffi": "bool: Whether this package or any transitive dependency uses FFI or native C dependencies.",
+        "dep_specs": "tuple[struct, ...]: Direct Blood dependency entries (`struct(name, caps, allow_ffi, allow_callbacks)`).",
+        "direct_cdeps": "tuple[CcInfo, ...]: Direct `CcInfo` dependencies attached to this package.",
+        "transitive_packages": "depset[BloodPackageInfo]: Postorder depset of this package and all transitive Blood package dependencies.",
+        "transitive_srcs": "depset[File]: All transitive `.blood`, C, header, manifest, and extra source files.",
+        "transitive_cdeps": "depset[CcInfo]: All transitive `CcInfo` dependencies.",
+    },
+)

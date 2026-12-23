@@ -1,0 +1,9 @@
+namespace app
+
+pub fn main() -> u8 {
+    let msg = greeting.message(15, 12)
+    provide { std.sys.Host } {
+        let _ = try std.sys.Stdio.write_out("$msg\n")
+    }
+    if msg == "result=42" { 0 } else { 1 }
+}

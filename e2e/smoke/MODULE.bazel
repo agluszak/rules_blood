@@ -1,0 +1,37 @@
+"""External-consumer smoke test module exercising @rules_blood public APIs."""
+
+module(
+    name = "rules_blood_smoke",
+    version = "0.0.0",
+    bazel_compatibility = [">=9.0.0"],
+)
+
+bazel_dep(name = "rules_blood", version = "0.0.0")
+local_path_override(
+    module_name = "rules_blood",
+    path = "../..",
+)
+
+bazel_dep(name = "rules_cc", version = "0.2.31")
+bazel_dep(name = "rules_shell", version = "0.6.1")
+
+blood = use_extension("@rules_blood//blood:extensions.bzl", "blood")
+blood.toolchain(
+    default = True,
+    version = "0.0.20",
+)
+use_repo(blood, "blood_toolchains")
+
+register_toolchains("@blood_toolchains//:all")
+
+blood_packages = use_extension("@rules_blood//blood:packages.bzl", "blood_packages")
+blood_packages.official(
+    name = "blood_packages",
+    packages = ["csv"],
+    version = "0.0.20",
+)
+use_repo(blood_packages, "blood_packages")
+
+blood_host_toolchain = use_repo_rule("@rules_blood//blood:host_toolchain.bzl", "blood_host_toolchain")
+
+blood_host_toolchain(name = "blood_host_toolchain")

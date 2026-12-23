@@ -1,0 +1,18 @@
+# CI-only Bazel configuration (loaded via --bazelrc=.github/workflows/ci.bazelrc).
+
+# Print resolved flags and clean progress logs in CI.
+build --announce_rc
+build --show_timestamps
+build --show_progress_rate_limit=15
+build --curses=no
+build --color=yes
+build --verbose_failures
+
+# Local disk + repository caches persisted across GitHub Actions runs via actions/cache.
+build --disk_cache=~/.cache/bazel-disk
+build --experimental_disk_cache_gc_max_size=4G
+build --repository_cache=~/.cache/bazel-repo
+fetch --repository_cache=~/.cache/bazel-repo
+
+# Always surface failing test logs directly in CI output.
+test --test_output=errors

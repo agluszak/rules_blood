@@ -1,0 +1,9 @@
+"""Configuration settings for rules_blood."""
+
+filegroup(
+    name = "all_files",
+    srcs = glob(["*"]) + [
+        "//blood/config/mode:all_files",
+    ],
+    visibility = ["//blood:__pkg__"],
+)

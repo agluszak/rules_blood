@@ -1,0 +1,15 @@
+namespace host;
+
+extern service Shim {
+    fn run_plug_e2e(path: std.ffi.CStr, ht: u64) -> i64 = "run_plug_e2e";
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { std.Malformed } {
+    let path = std.sys.Env.arg(0u64) ?? ""
+    let ht = std.perf.thread_id()
+    let rc = provide { Shim, Arena } {
+        Shim.run_plug_e2e(std.ffi.CStr.from_str(path)?, ht)
+    }
+    assert rc == 42i64
+    let _ = try { std.sys.Stdio.write_out("LIVE_DYLIB_OK\n")?; true } catch { _ => false }
+}

@@ -1,0 +1,6 @@
+namespace wasm_mod;
+
+@export("wasm_add")
+pub fn wasm_add(a: i32, b: i32) -> i32 {
+    a + b
+}

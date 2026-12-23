@@ -1,0 +1,11 @@
+namespace capi
+
+@export("blood_add")
+pub fn blood_add(a: i64, b: i64) -> i64 {
+    a + b
+}
+
+@export("blood_mul")
+pub fn blood_mul(a: i64, b: i64) -> i64 {
+    a * b
+}

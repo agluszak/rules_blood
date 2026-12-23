@@ -1,0 +1,5 @@
+common --enable_platform_specific_config
+common --test_output=errors
+common --flag_alias=blood_version=@blood_toolchains//:version
+common --flag_alias=blood_worker=@rules_blood//blood/settings:use_worker
+common --flag_alias=blood_runner=@rules_blood//blood/settings:runner

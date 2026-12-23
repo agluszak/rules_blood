@@ -1,0 +1,28 @@
+"""External consumer testing rules_blood paired with a hermetic @llvm cc_toolchain."""
+
+module(
+    name = "rules_blood_llvm_e2e",
+    version = "0.0.0",
+    bazel_compatibility = [">=9.0.0"],
+)
+
+bazel_dep(name = "rules_blood", version = "0.0.0")
+local_path_override(
+    module_name = "rules_blood",
+    path = "../..",
+)
+
+bazel_dep(name = "llvm", version = "0.8.27")
+bazel_dep(name = "rules_cc", version = "0.2.31")
+bazel_dep(name = "rules_shell", version = "0.8.0")
+
+register_toolchains("@llvm//toolchain:all")
+
+blood = use_extension("@rules_blood//blood:extensions.bzl", "blood")
+blood.toolchain(
+    default = True,
+    version = "0.0.20",
+)
+use_repo(blood, "blood_toolchains")
+
+register_toolchains("@blood_toolchains//:all")

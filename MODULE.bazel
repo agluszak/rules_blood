@@ -1,0 +1,76 @@
+"""Bazel 9+ (Bzlmod-only) rules for the Blood programming language."""
+
+module(
+    name = "rules_blood",
+    version = "0.0.0",
+    bazel_compatibility = [">=9.0.0"],
+)
+
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "hermetic_launcher", version = "1.0.0")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_cc", version = "0.2.31")
+
+blood = use_extension("//blood:extensions.bzl", "blood")
+blood.index(file = "//blood/private:versions.json")
+use_repo(blood, "blood_toolchains")
+
+register_toolchains(
+    "//blood/target:all",
+    "@blood_toolchains//:all",
+)
+
+# Dev-only toolchain registrations for testing multiple versions in this repo.
+blood_dev = use_extension(
+    "//blood:extensions.bzl",
+    "blood",
+    dev_dependency = True,
+)
+blood_dev.toolchain(
+    default = True,
+    version = "0.0.20",
+)
+blood_dev.toolchain(
+    version = "0.0.19",
+)
+
+blood_packages_dev = use_extension(
+    "//blood:packages.bzl",
+    "blood_packages",
+    dev_dependency = True,
+)
+blood_packages_dev.official(
+    name = "blood_packages",
+    packages = [
+        "csv",
+        "pty",
+        "toml",
+    ],
+    version = "0.0.20",
+)
+blood_packages_dev.from_lock(
+    name = "blood_locked_test_deps",
+    lock = "//tests/official_pkg:package.lock",
+    sha256s = {
+        "https://github.com/anomalyco/blood.git@refs/tags/v0.0.20": "ee48197252905f41114dc404829003abcb0844068f9421e1e322a24b44e2b949",
+    },
+)
+use_repo(blood_packages_dev, "blood_locked_test_deps", "blood_packages")
+
+bazel_dep(name = "buildifier_prebuilt", version = "8.5.1.2", dev_dependency = True)
+bazel_dep(name = "rules_bazel_integration_test", version = "0.37.1", dev_dependency = True)
+bazel_dep(name = "rules_shell", version = "0.6.1", dev_dependency = True)
+bazel_dep(name = "stardoc", version = "0.8.1", dev_dependency = True)
+
+bazel_binaries = use_extension(
+    "@rules_bazel_integration_test//:extensions.bzl",
+    "bazel_binaries",
+    dev_dependency = True,
+)
+bazel_binaries.download(version_file = "//:.bazelversion")
+use_repo(
+    bazel_binaries,
+    "bazel_binaries",
+    "bazel_binaries_bazelisk",
+    "build_bazel_bazel_.bazelversion",
+)

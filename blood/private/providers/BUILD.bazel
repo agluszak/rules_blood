@@ -1,0 +1,31 @@
+"""Private provider definitions for rules_blood."""
+
+load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+
+package(default_visibility = ["//blood:__subpackages__"])
+
+bzl_library(
+    name = "blood_package_info",
+    srcs = ["blood_package_info.bzl"],
+)
+
+bzl_library(
+    name = "blood_toolchain_info",
+    srcs = ["blood_toolchain_info.bzl"],
+)
+
+bzl_library(
+    name = "blood_target_info",
+    srcs = ["blood_target_info.bzl"],
+)
+
+bzl_library(
+    name = "blood_settings_info",
+    srcs = ["blood_settings_info.bzl"],
+)
+
+filegroup(
+    name = "all_files",
+    srcs = glob(["*"]),
+    visibility = ["//blood/private:__pkg__"],
+)

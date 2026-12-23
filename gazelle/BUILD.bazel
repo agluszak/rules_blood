@@ -1,0 +1,16 @@
+"""Gazelle v2 binary pre-configured with the Blood language plugin."""
+
+load("@gazelle//:def.bzl", "gazelle", "gazelle_binary")
+
+gazelle_binary(
+    name = "gazelle_bin",
+    languages = ["//blood"],
+    version = 2,
+    visibility = ["//visibility:public"],
+)
+
+gazelle(
+    name = "gazelle",
+    gazelle = ":gazelle_bin",
+    visibility = ["//visibility:public"],
+)

@@ -1,0 +1,5 @@
+Package {
+    name: "custom_pkg"
+    src: "src"
+    caps: []
+}

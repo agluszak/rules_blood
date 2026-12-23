@@ -1,0 +1,166 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref_name }}${{ github.ref_name == 'main' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.ref_name != 'main' }}
+
+env:
+  BAZELISK_HOME: ${{ runner.os == 'macOS' && '/Users/runner/.cache/bazelisk' || '/home/runner/.cache/bazelisk' }}
+  RULES_BLOOD_REPO_CACHE: ${{ runner.os == 'macOS' && '/Users/runner/.cache/bazel-repo' || '/home/runner/.cache/bazel-repo' }}
+
+jobs:
+  lint:
+    name: Format & Docs
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore Bazel caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/bazel-disk
+            ~/.cache/bazel-repo
+            ~/.cache/bazelisk
+          key: bazel-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'docs/**') }}
+          restore-keys: |
+            bazel-lint-${{ runner.os }}-${{ runner.arch }}-
+            bazel-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Check Buildifier formatting and Stardoc freshness
+        run: bazelisk --bazelrc=.github/workflows/ci.bazelrc test //tools:buildifier.check //docs:all
+
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-26.04
+          - ubuntu-26.04-arm
+          - macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore Bazel caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/bazel-disk
+            ~/.cache/bazel-repo
+            ~/.cache/bazelisk
+          key: bazel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'blood/private/versions.json') }}
+          restore-keys: |
+            bazel-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install Clang and LLD (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld
+
+      - name: Install LLVM and LLD (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm lld
+          LLVM_PREFIX="$(brew --prefix llvm)"
+          LLD_PREFIX="$(brew --prefix lld)"
+          {
+            printf 'build --blood_cc=%s/bin/clang\n' "$LLVM_PREFIX"
+            printf 'build --@rules_blood//blood/settings:wasm_ld=%s/bin/wasm-ld\n' "$LLD_PREFIX"
+            printf 'build --@rules_blood//blood/settings:ld=%s/bin/ld.lld\n' "$LLD_PREFIX"
+          } > .bazelrc.user
+
+      - name: Verify Bazelisk
+        run: bazelisk --version
+
+      - name: Build all targets
+        run: bazelisk --bazelrc=.github/workflows/ci.bazelrc build //...
+
+      - name: Run unit, analysis, rule, docs, and buildifier tests
+        run: bazelisk --bazelrc=.github/workflows/ci.bazelrc test //...
+
+      - name: Run tests under pure-Blood non-shell action runner
+        run: bazelisk --bazelrc=.github/workflows/ci.bazelrc test --blood_runner=blood //tests/simple_binary/... //tests/multi_package/...
+
+      - name: Run tests under multiplex persistent Blood worker
+        run: bazelisk --bazelrc=.github/workflows/ci.bazelrc test --blood_worker=true //blood/runfiles/... //tests/...
+
+  integration:
+    name: Integration (${{ matrix.os }} / ${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-26.04
+            label: smoke
+            target: //tests/integration:smoke_integration_test
+          - os: ubuntu-26.04
+            label: llvm_toolchain
+            target: //tests/integration:llvm_toolchain_integration_test
+          - os: ubuntu-26.04
+            label: gazelle
+            target: //tests/integration:gazelle_integration_test
+          - os: ubuntu-26.04
+            label: cli_matrix
+            target: //tests/integration:cli_matrix_integration_test
+          - os: ubuntu-26.04
+            label: gazelle_plugin
+            target: //tests/integration:gazelle_plugin_integration_test
+          - os: ubuntu-26.04-arm
+            label: all
+            target: //tests/integration:integration_tests
+          - os: macos-15
+            label: all
+            target: //tests/integration:integration_tests
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore Bazel caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/bazel-disk
+            ~/.cache/bazel-repo
+            ~/.cache/bazelisk
+          key: bazel-bit-${{ runner.os }}-${{ runner.arch }}-${{ matrix.label }}-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'blood/private/versions.json', 'gazelle/MODULE.bazel', 'e2e/**/MODULE.bazel') }}
+          restore-keys: |
+            bazel-bit-${{ runner.os }}-${{ runner.arch }}-${{ matrix.label }}-
+            bazel-bit-${{ runner.os }}-${{ runner.arch }}-
+            bazel-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install Clang and LLD (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld
+
+      - name: Install LLVM and LLD (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm lld
+          LLVM_PREFIX="$(brew --prefix llvm)"
+          LLD_PREFIX="$(brew --prefix lld)"
+          {
+            printf 'build --blood_cc=%s/bin/clang\n' "$LLVM_PREFIX"
+            printf 'build --@rules_blood//blood/settings:wasm_ld=%s/bin/wasm-ld\n' "$LLD_PREFIX"
+            printf 'build --@rules_blood//blood/settings:ld=%s/bin/ld.lld\n' "$LLD_PREFIX"
+          } > .bazelrc.user
+
+      - name: Run rules_bazel_integration_test suite
+        run: bazelisk --bazelrc=.github/workflows/ci.bazelrc test ${{ matrix.target }}

@@ -1,0 +1,9 @@
+namespace custom_pkg
+
+pub fn square(x: i64) -> i64 {
+    x * x
+}
+
+test "square works" {
+    assert square(7) == 49
+}
