@@ -51,6 +51,15 @@ test "calc works" {
 	}
 }
 
+func TestInterpolationsHoldReferences(t *testing.T) {
+	src := "namespace app\n" +
+		"pub fn f() -> str { \"a ${csv.quote(\"x} other.name\")} b not.code\" }\n"
+	got := ParseBloodSource("app.blood", src).RefPrefixes
+	if want := []string{"csv"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("RefPrefixes = %v, want %v", got, want)
+	}
+}
+
 func TestParsePackageManifest(t *testing.T) {
 	manifest := `
 /// Package manifest

@@ -1,5 +1,5 @@
 /// Runs the build, check and lint actions of the Blood rules, once or as a Bazel persistent worker
-/// (`bazel.worker` speaks the protocol). Each worker lane keeps a warm `$HOME` and `--db`.
+/// (`bazel.worker` speaks the protocol). All lanes share a warm `$HOME`, and every target keeps its own `--db`.
 ///
 /// Bazel never lets a worker return from `main`: it sends `SIGTERM` when it retires one, handled by
 /// removing the temp root, and `SIGKILL` on server shutdown, after which the next worker to start
@@ -81,9 +81,13 @@ priv const STALE_AFTER_NS: i64 = 60_000_000_000
 
 /// Create and lock `root`'s owner file. Closing the returned descriptor, or exiting, unlocks it.
 pub fn lock_root(root: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
-    let fd = std.sys.Fs.open(std.path.join(root, OWNER_LOCK), .ReadWriteCreateNoFollow)?
+    lock_file(std.path.join(root, OWNER_LOCK), .ExclusiveNonBlocking)?
+}
+
+priv fn lock_file(path: str, how: std.os.FlockMode) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadWriteCreateNoFollow)?
     let err: Option<std.sys.IoError> = try {
-        std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+        std.sys.Fs.lock(fd, how)?
         .None
     } catch {
         e => .Some(e)
@@ -300,20 +304,31 @@ priv fn exit_code(exit: std.sys.Exit) -> i32 {
     }
 }
 
-priv fn execute_action(execroot: str, lane_root: str, path_env: str, host_env: Vec<(str, str)>, raw_args: Vec<str>) -> bazel.worker.Response needs { std.sys.Fs, std.sys.Process } {
+priv fn execute_action(execroot: str, worker_root: str, lane: u64, path_env: str, host_env: Vec<(str, str)>, raw_args: Vec<str>) -> bazel.worker.Response needs { std.sys.Fs, std.sys.Process } {
     let parsed = match parse_action_args(raw_args) {
         .Ok(p) => p
         .Err(msg) => return bazel.worker.Response { exit_code: 2, output: "rules_blood worker: $msg\n" }
     }
 
     let slot_key = sanitize_key(parsed.worker_key)
-    let home_dir = std.path.join(lane_root, "home")
-    let xdg_cache = std.path.join(lane_root, "xdg_cache")
-    let xdg_state = std.path.join(lane_root, "xdg_state")
+    // Blood locks its own caches, so the lanes can share the compiled standard library in them.
+    let home_dir = std.path.join(worker_root, "home")
+    let xdg_cache = std.path.join(worker_root, "xdg_cache")
+    let xdg_state = std.path.join(worker_root, "xdg_state")
+    let lane_root = std.path.join(worker_root, "lane_$lane")
     let tmp_dir = std.path.join(lane_root, "tmp")
-    let slot_dir = std.path.join(std.path.join(lane_root, "slots"), slot_key)
+    let slot_dir = std.path.join(std.path.join(worker_root, "slots"), slot_key)
     let ws_dir = std.path.join(slot_dir, "ws")
     let db_dir = std.path.join(slot_dir, "db")
+
+    // Two configurations of one target use the same slot, so let one finish before the other starts.
+    let slot_lock = try {
+        std.sys.Fs.make_dir_all(slot_dir)?
+        lock_file(std.path.join(slot_dir, "lock"), .Exclusive)?
+    } catch {
+        std.sys.IoError { kind, .. } => return bazel.worker.Response { exit_code: 1, output: "rules_blood worker: cannot lock $slot_dir: ${kind.message()}\n" }
+    }
+    defer std.sys.Fs.close_quiet(move slot_lock)
 
     let prep_err = try {
         std.sys.Fs.make_dir_all(home_dir)?
@@ -443,7 +458,7 @@ priv fn run_locked(execroot: str, worker_root: str, path_env: str, host_env: Vec
         }
     }
     let status = bazel.worker.serve(args, LANES, |request: bazel.worker.Request| -> bazel.worker.Response {
-        execute_action(execroot, std.path.join(worker_root, "lane_${request.lane}"), path_env, host_env, request.arguments)
+        execute_action(execroot, worker_root, request.lane, path_env, host_env, request.arguments)
     })
     std.sys.Fs.close_quiet(move owner_lock)
     status

@@ -94,6 +94,32 @@ var ignoredRootIdents = map[string]bool{
 	"impl":      true,
 }
 
+// interpolationEnd returns the index of the brace that closes the interpolation whose code starts at
+// `start`, or the end of `src` if there is none.
+func interpolationEnd(src string, start int) int {
+	depth := 1
+	for i := start; i < len(src); i++ {
+		switch src[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		case '"':
+			for i++; i < len(src) && src[i] != '"'; i++ {
+				if src[i] == '\\' {
+					i++
+				} else if src[i] == '$' && i+1 < len(src) && src[i+1] == '{' {
+					i = interpolationEnd(src, i+2)
+				}
+			}
+		}
+	}
+	return len(src)
+}
+
 func stripBloodCommentsAndStrings(src string) string {
 	var b strings.Builder
 	b.Grow(len(src))
@@ -133,6 +159,13 @@ func stripBloodCommentsAndStrings(src string) string {
 				escaped = true
 			} else if ch == '"' {
 				inStr = false
+			} else if ch == '$' && next == '{' {
+				// An interpolation holds code, possibly with strings of its own.
+				end := interpolationEnd(src, i+2)
+				b.WriteByte(' ')
+				b.WriteString(stripBloodCommentsAndStrings(src[i+2 : end]))
+				b.WriteByte(' ')
+				i = end
 			}
 			continue
 		}
