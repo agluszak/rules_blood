@@ -114,7 +114,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # A short output base keeps paths inside the Blood SDK under Windows' 260-character limit.
+      # Paths inside the Blood SDK are about 200 characters long, so keep the prefix short.
       - name: Run Blood tests without a POSIX shell
         shell: pwsh
         run: >
@@ -126,6 +126,13 @@ jobs:
           //tests/multi_package:math_lint_test
           //tests/simple_binary:hello_test
           //tests/simple_binary:hello_vm_test
+
+      # Before any persistent worker starts, since a running one keeps its directory.
+      - name: Check that actions removed their temporary directories
+        shell: pwsh
+        run: |
+          $left = Get-ChildItem $env:TEMP -Force -Filter '*rules_blood_*'
+          if ($left) { $left; exit 1 }
 
       - name: Build and test with the persistent worker
         shell: pwsh

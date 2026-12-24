@@ -7,7 +7,9 @@ load("//blood/private/repo:blood_repository.bzl", "blood_repository")
 load("//blood/private/repo:toolchains_repo.bzl", "sanitize_version", "toolchains_repo")
 
 DEFAULT_RELEASE_REPO = "anomalyco/blood"
-_FACTS_SCHEMA = 1
+
+# Bump when the recorded platforms change, so that lockfiles written earlier are refreshed.
+_FACTS_SCHEMA = 2
 
 DOC = """\
 Installs and registers Blood compiler toolchains for Bzlmod workspaces.

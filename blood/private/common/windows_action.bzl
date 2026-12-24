@@ -188,7 +188,7 @@ def run_batch(ctx, *, script, lines, inputs = depset(), tools = [], **kwargs):
         arguments = ["/d", "/c", _native(script.path)],
         inputs = depset([script], transitive = [inputs]),
         tools = tools,
-        # Clang's search for the Windows SDK relies on the host's variables.
+        # Lets `--action_env` pass variables such as LIB when Clang cannot find the Windows SDK.
         use_default_shell_env = True,
         **kwargs
     )
