@@ -5,6 +5,8 @@ Bazel only downloads the platform-specific Blood archive actually selected for
 the current execution platform and version.
 """
 
+load("//blood/private:platforms.bzl", "PLATFORMS")
+
 ATTRS = {
     "names": attr.string_list(doc = "Toolchain name suffixes, aligned with `labels`."),
     "labels": attr.string_list(doc = "Labels to concrete `blood_toolchain` targets."),
@@ -116,7 +118,7 @@ toolchain(
         meta_lines.append("    struct(version = {}, exec_platform = {}, blood = Label({})),".format(
             repr(ver),
             repr(exec_platform),
-            repr(label.replace("//:blood_toolchain", "//:blood")),
+            repr(label.replace("//:blood_toolchain", "//:" + PLATFORMS[exec_platform].blood)),
         ))
 
     meta_lines.append("]")

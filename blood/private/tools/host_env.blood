@@ -1,0 +1,58 @@
+/// Child-process environment shared by the action worker and the test runner, covering the
+/// differences between POSIX and Windows hosts. Functions take `windows` explicitly so both
+/// behaviours can be tested anywhere.
+namespace rules_blood.host
+
+/// Search path used when the host does not set `PATH`.
+pub fn default_path(windows: bool) -> str {
+    if windows { "" } else { "/usr/bin:/bin" }
+}
+
+/// Put `dir` in front of a `PATH`-style list.
+pub fn prepend_path(dir: str, path: str, windows: bool) -> str {
+    if dir.is_empty() { return path.clone() }
+    if path.is_empty() { return dir.clone() }
+    if windows { "$dir;$path" } else { "$dir:$path" }
+}
+
+/// Variables that isolate Blood under `home_dir` / `xdg_cache` / `xdg_state` / `tmp_dir` and keep
+/// it offline. Windows locates its cache and temp directories through other names.
+pub fn isolation_env(home_dir: str, xdg_cache: str, xdg_state: str, tmp_dir: str, std_store: str, windows: bool) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [
+        ("HOME", home_dir.clone()),
+        ("XDG_CACHE_HOME", xdg_cache.clone()),
+        ("XDG_STATE_HOME", xdg_state.clone()),
+        ("TMPDIR", tmp_dir.clone()),
+        ("BLOOD_TOOLCHAIN", "local"),
+        ("BLOOD_TOOLCHAIN_AUTO", "0"),
+        ("BLOOD_OFFLINE", "1"),
+        ("BLOOD_CALLS", "off"),
+        ("BLOOD_STD_STORE", std_store.clone()),
+    ]
+    if windows {
+        out.push(("LOCALAPPDATA", xdg_cache.clone()))
+        out.push(("TEMP", tmp_dir.clone()))
+        out.push(("TMP", tmp_dir.clone()))
+    }
+    out
+}
+
+/// Render `inherited` with `overrides` applied. Windows variable names ignore case, so there
+/// `PATH` also replaces an inherited `Path`.
+pub fn merge_env(inherited: Vec<(str, str)>, overrides: Vec<(str, str)>, windows: bool) -> Vec<str> {
+    let over_keys = Set.new<str>()
+    for (k, _) in overrides {
+        let _ = over_keys.insert(if windows { std.text.ascii_upper_str(k) } else { k.clone() })
+    }
+    let out: Vec<str> = []
+    for (k, v) in inherited {
+        let key = if windows { std.text.ascii_upper_str(k) } else { k.clone() }
+        if !over_keys.contains(key) {
+            out.push("$k=$v")
+        }
+    }
+    for (k, v) in overrides {
+        out.push("$k=$v")
+    }
+    out
+}

@@ -1,6 +1,7 @@
 """Implementation of the `blood_toolchain` and `blood_path_toolchain` rules."""
 
-load("//blood/private/common:escape_label.bzl", "escape_label", "rlocation_path")
+load("//blood/private/common:escape_label.bzl", "escape_label", "is_absolute_path", "rlocation_path")
+load("//blood/private/common:windows_action.bzl", "run_batch", "version_script")
 load("//blood/private/providers:blood_toolchain_info.bzl", "BloodToolchainInfo")
 
 _ExecPlatformInfo = provider(
@@ -24,12 +25,8 @@ _VALIDATION_ATTRS = {
     ),
 }
 
-def _is_absolute_path(path):
-    return (
-        path.startswith("/") or
-        path.startswith("\\\\") or
-        (len(path) >= 3 and path[1] == ":" and (path[2] == "/" or path[2] == "\\"))
-    )
+def _runs_on_windows(blood_exe_path):
+    return blood_exe_path.lower().endswith(".exe")
 
 def _validate_blood_version(ctx, *, blood_exe, tools, version):
     exec_platform = ctx.attr._validation_exec_platform[_ExecPlatformInfo].label
@@ -37,6 +34,20 @@ def _validate_blood_version(ctx, *, blood_exe, tools, version):
         ctx.label.name,
         escape_label(exec_platform),
     ))
+    progress_message = "Validating Blood toolchain version %{label}"
+    path = blood_exe if type(blood_exe) == "string" else blood_exe.path
+    if _runs_on_windows(path):
+        run_batch(
+            ctx,
+            script = ctx.actions.declare_file(output.basename + ".bat", sibling = output),
+            lines = version_script(blood = path, version = version, out = output.path),
+            outputs = [output],
+            tools = tools,
+            mnemonic = "BloodVersionValidation",
+            progress_message = progress_message,
+        )
+        return output
+
     args = ctx.actions.args()
     args.add_all([blood_exe, version, output])
     ctx.actions.run_shell(
@@ -56,7 +67,7 @@ def _validate_blood_version(ctx, *, blood_exe, tools, version):
             'printf "%s\\n" "$actual_line" > "$3"',
         ]),
         mnemonic = "BloodVersionValidation",
-        progress_message = "Validating Blood toolchain version %{label}",
+        progress_message = progress_message,
     )
     return output
 
@@ -105,6 +116,7 @@ def _blood_toolchain_impl(ctx):
         runfiles_blood_path = runfiles_blood,
         runfiles_std_store_dir = runfiles_std_store_dir,
         is_path_toolchain = False,
+        exec_windows = _runs_on_windows(blood_exe.path),
     )
 
     template_variables = platform_common.TemplateVariableInfo({
@@ -137,9 +149,9 @@ def _blood_path_toolchain_impl(ctx):
     std_store_path = ctx.attr.std_store_path
     version = ctx.attr.version
 
-    if not _is_absolute_path(blood_exe_path):
+    if not is_absolute_path(blood_exe_path):
         fail("blood_exe_path must be an absolute path, got '{}'.".format(blood_exe_path))
-    if not _is_absolute_path(std_store_path):
+    if not is_absolute_path(std_store_path):
         fail("std_store_path must be an absolute path, got '{}'.".format(std_store_path))
 
     validation = _validate_blood_version(
@@ -164,6 +176,7 @@ def _blood_path_toolchain_impl(ctx):
         runfiles_blood_path = blood_exe_path,
         runfiles_std_store_dir = std_store_path,
         is_path_toolchain = True,
+        exec_windows = _runs_on_windows(blood_exe_path),
     )
 
     template_variables = platform_common.TemplateVariableInfo({

@@ -19,7 +19,13 @@ import urllib.error
 import urllib.request
 
 DEFAULT_REPO = "anomalyco/blood"
-PLATFORMS = ("linux-x86_64", "linux-arm64", "macos-arm64")
+# Platform key -> release archive extension (keep in sync with blood/private/platforms.bzl).
+PLATFORMS = {
+    "linux-x86_64": ".tar.gz",
+    "linux-arm64": ".tar.gz",
+    "macos-arm64": ".tar.gz",
+    "windows-x86_64": ".zip",
+}
 SEMVER_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -53,7 +59,7 @@ def resolve_latest_version(repo: str) -> str:
 
 
 def parse_sha256sums(raw_text: str, version: str, base_url: str) -> dict[str, dict[str, str]]:
-    expected = {f"blood-{version}-{p}.tar.gz": p for p in PLATFORMS}
+    expected = {f"blood-{version}-{p}{ext}": p for p, ext in PLATFORMS.items()}
     out: dict[str, dict[str, str]] = {}
     for raw_line in raw_text.splitlines():
         line = raw_line.strip()

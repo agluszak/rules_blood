@@ -25,6 +25,7 @@ load(
     "render_workspace_manifest",
     "validate_caps",
 )
+load("//blood/private/common:windows_action.bzl", "compile_script", "run_batch")
 load("//blood/private/providers:blood_package_info.bzl", "BloodPackageInfo")
 load("//blood/private/providers:blood_settings_info.bzl", "BloodSettingsInfo")
 
@@ -133,7 +134,8 @@ PACKAGE_ATTRS = {
         allow_single_file = True,
     ),
     "_blood_worker": attr.label(
-        default = Label("//blood/private/tools:blood_worker"),
+        default = Label("//blood/private/tools:action_tool"),
+        allow_files = True,
         executable = True,
         cfg = "exec",
     ),
@@ -380,6 +382,7 @@ def stage_blood_workspace(
     Returns:
         struct(
             manifest_file = File,
+            copies = list[(source path, workspace-relative destination)],
             input_files = depset[File],
             member_dir = str,
             root_package_name = str,
@@ -562,6 +565,7 @@ def stage_blood_workspace(
 
     return struct(
         manifest_file = manifest_list_file,
+        copies = [tuple(line.split("\t")) for line in staging_lines],
         input_files = input_files,
         member_dir = root_member_dir,
         root_package_name = root_pkg.name,
@@ -595,7 +599,11 @@ def resolve_tool_env(ctx, *, need_cc = True):
 
     if need_cc:
         cc_toolchain, feature_configuration = cc_helper.find_cc_toolchain(ctx, mandatory = False)
-        clang_tools = cc_helper.resolve_clang_from_cc_toolchain(cc_toolchain, feature_configuration)
+        clang_tools = cc_helper.resolve_clang_from_cc_toolchain(
+            cc_toolchain,
+            feature_configuration,
+            target_os = target.os,
+        )
     else:
         cc_toolchain, feature_configuration = None, None
         clang_tools = struct(cc_path = None, ld_path = None, wasm_ld_path = None, tool_files = depset())
@@ -698,6 +706,9 @@ def register_blood_action(
         allow_worker = True):
     """Register a hermetic Bazel action invoking `blood` via `blood_action.sh` or `blood_worker`.
 
+    Windows hosts have no `/bin/sh`, so there `blood_worker` runs every action except building
+    `blood_worker` itself, which uses a generated batch script.
+
     Args:
         ctx: Rule context.
         env_info: Struct returned by `resolve_tool_env`.
@@ -713,8 +724,37 @@ def register_blood_action(
         progress_message: Bazel action progress message.
         allow_worker: Whether persistent worker execution is permitted for this action.
     """
-    use_worker = allow_worker and env_info.settings.use_worker and hasattr(ctx.executable, "_blood_worker")
-    use_blood_runner = (not use_worker) and allow_worker and env_info.settings.runner == "blood" and hasattr(ctx.executable, "_blood_worker")
+    windows = env_info.toolchain.exec_windows
+    has_tool = allow_worker and env_info.settings.bootstrapped and hasattr(ctx.executable, "_blood_worker")
+    use_worker = has_tool and env_info.settings.use_worker
+    use_blood_runner = has_tool and not use_worker and (windows or env_info.settings.runner == "blood")
+
+    if windows and not has_tool:
+        if header_file != None or pgo_profile != None or is_ir:
+            fail("{}: bootstrap actions on Windows support only `out_file` and `marker_file`.".format(ctx.label))
+        run_batch(
+            ctx,
+            script = ctx.actions.declare_file("_blood/{}/{}.bat".format(ctx.label.name, mnemonic)),
+            lines = compile_script(
+                blood = env_info.toolchain.blood_exe_path,
+                std_store = env_info.toolchain.std_store_dir,
+                copies = staged.copies,
+                blood_args = blood_args,
+                out = out_file.path if out_file != None else None,
+                marker = marker_file.path if marker_file != None else None,
+                cc = env_info.cc_path,
+                ld = env_info.ld,
+                wasm_ld = env_info.wasm_ld,
+                cpu = env_info.cpu,
+            ),
+            inputs = staged.input_files,
+            tools = depset(transitive = [env_info.toolchain.all_files, env_info.cc_tool_files]),
+            outputs = outputs,
+            mnemonic = mnemonic,
+            progress_message = progress_message,
+            toolchain = BLOOD_TOOLCHAIN_TYPE,
+        )
+        return
 
     args = ctx.actions.args()
     if use_worker or use_blood_runner:
@@ -772,6 +812,7 @@ def register_blood_action(
             mnemonic = mnemonic,
             progress_message = progress_message,
             toolchain = BLOOD_TOOLCHAIN_TYPE,
+            use_default_shell_env = windows,
             execution_requirements = {
                 "supports-workers": "1",
                 "supports-multiplex-workers": "1",
@@ -792,6 +833,7 @@ def register_blood_action(
             mnemonic = mnemonic,
             progress_message = progress_message,
             toolchain = BLOOD_TOOLCHAIN_TYPE,
+            use_default_shell_env = windows,
         )
     else:
         tools = depset(

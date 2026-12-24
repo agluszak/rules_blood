@@ -17,22 +17,3 @@ test "parses runner config JSON for test, lint, and bench kinds" {
     assert parse_runner_config("{\"kind\":\"unknown\",\"blood\":\"b\",\"manifest\":\"m\"}") is .Err
     assert parse_runner_config("{bad json") is .Err
 }
-
-test "merge_child_env preserves inherited vars and applies overrides" {
-    let inherited: Vec<(str, str)> = [
-        ("PATH", "/usr/bin"),
-        ("HOME", "/orig/home"),
-        ("USER_VAR", "keep-me"),
-    ]
-    let overrides: Vec<(str, str)> = [
-        ("HOME", "/isolated/home"),
-        ("BLOOD_OFFLINE", "1"),
-    ]
-    let merged = merge_child_env(inherited, overrides)
-    assert merged.len() == 4u64
-    assert merged.contains("PATH=/usr/bin")
-    assert merged.contains("USER_VAR=keep-me")
-    assert merged.contains("HOME=/isolated/home")
-    assert merged.contains("BLOOD_OFFLINE=1")
-    assert !merged.contains("HOME=/orig/home")
-}

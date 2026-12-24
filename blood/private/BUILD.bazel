@@ -34,6 +34,7 @@ bzl_library(
     srcs = ["blood_toolchain.bzl"],
     deps = [
         "//blood/private/common:escape_label",
+        "//blood/private/common:windows_action",
         "//blood/private/providers:blood_toolchain_info",
     ],
 )
@@ -69,6 +70,7 @@ bzl_library(
     srcs = ["blood_bench.bzl"],
     deps = [
         "//blood/private/common:blood_build",
+        "//blood/private/common:escape_label",
         "//blood/private/common:manifest",
         "//blood/private/providers:blood_package_info",
         "@hermetic_launcher//launcher:lib_bzl",
@@ -117,6 +119,7 @@ bzl_library(
     deps = [
         "//blood/private:settings",
         "//blood/private/common:blood_build",
+        "//blood/private/common:escape_label",
         "//blood/private/common:manifest",
         "//blood/private/providers:blood_package_info",
         "@hermetic_launcher//launcher:lib_bzl",

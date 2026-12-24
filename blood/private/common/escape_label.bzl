@@ -68,6 +68,37 @@ def rlocation_path(workspace_name, file):
         return short[3:]
     return workspace_name + "/" + short
 
+def is_absolute_path(path):
+    """Whether `path` is absolute on a POSIX or Windows host.
+
+    Args:
+        path: str, the path.
+
+    Returns:
+        bool
+    """
+    return (
+        path.startswith("/") or
+        path.startswith("\\\\") or
+        (len(path) >= 3 and path[1] == ":" and path[2] in ("/", "\\"))
+    )
+
+def execroot_to_runfiles_path(workspace_name, path):
+    """Convert an execroot-relative path to a runfiles path, keeping absolute ones.
+
+    Args:
+        workspace_name: Current workspace name (`ctx.workspace_name`).
+        path: str, execroot-relative or absolute path, or empty.
+
+    Returns:
+        Runfiles-relative or absolute path string.
+    """
+    if not path or is_absolute_path(path):
+        return path
+    if path.startswith("external/"):
+        return path[len("external/"):]
+    return workspace_name + "/" + path
+
 def package_relative_path(file, bazel_package):
     """Compute a clean package-relative path for staging `file` inside a Blood package.
 

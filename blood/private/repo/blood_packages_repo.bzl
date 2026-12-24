@@ -2,25 +2,29 @@
 
 load("//blood/private/common:blood_data_parser.bzl", "parse_package_manifest")
 
+# Upper bound on directories visited, since Starlark has no `while`.
+_MAX_DIRS = 1000000
+
 def _find_package_manifests(repository_ctx, root_rel):
-    """Find all `package.blood` files under `root_rel` using POSIX `find`."""
+    """Find all `package.blood` files under `root_rel`."""
     target = repository_ctx.path(root_rel) if root_rel else repository_ctx.path(".")
     if not target.exists:
         return []
-    res = repository_ctx.execute(["find", str(target), "-name", "package.blood", "-type", "f"])
-    if res.return_code != 0:
-        fail("Failed to scan for package.blood files under '{}': {}".format(root_rel, res.stderr))
 
-    root_str = str(repository_ctx.path(".")).rstrip("/") + "/"
+    # Resolve the root first, so that below it only links differ from their real path.
+    root_str = str(repository_ctx.path(".").realpath).rstrip("/") + "/"
     rels = []
-    for line in res.stdout.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        if line.startswith(root_str):
-            rels.append(line[len(root_str):])
-        else:
-            rels.append(line)
+    pending = [target.realpath]
+    for _ in range(_MAX_DIRS):
+        if not pending:
+            break
+        for child in pending.pop().readdir():
+            if child.is_dir:
+                # Skip directory links, which could lead out of the archive or loop.
+                if child.realpath == child:
+                    pending.append(child)
+            elif child.basename == "package.blood":
+                rels.append(str(child).removeprefix(root_str))
     return sorted(rels)
 
 def _render_os_select_expr(common_vals, linux_vals, macos_vals, windows_vals):

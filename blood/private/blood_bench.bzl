@@ -13,6 +13,7 @@ load(
     "resolve_tool_env",
     "stage_blood_workspace",
 )
+load("//blood/private/common:escape_label.bzl", "execroot_to_runfiles_path")
 load("//blood/private/common:manifest.bzl", "parse_dep_caps")
 load("//blood/private/providers:blood_package_info.bzl", "BloodPackageInfo")
 
@@ -78,13 +79,6 @@ ATTRS = PACKAGE_ATTRS | {
         cfg = "target",
     ),
 }
-
-def _execroot_to_runfiles(workspace_name, path):
-    if not path or path.startswith("/"):
-        return path
-    if path.startswith("external/"):
-        return path[len("external/"):]
-    return workspace_name + "/" + path
 
 def _collect_extra_deps_for_lib(ctx, base_pkg):
     blood_deps = []
@@ -194,11 +188,11 @@ def _blood_bench_impl(ctx):
             "suite_name": str(ctx.label),
             "select_flags": [],
             "exec_flags": bench_flags,
-            "cc": _execroot_to_runfiles(ctx.workspace_name, env_info.cc_path),
-            "ld": _execroot_to_runfiles(ctx.workspace_name, env_info.ld),
-            "wasm_ld": _execroot_to_runfiles(ctx.workspace_name, env_info.wasm_ld),
+            "cc": execroot_to_runfiles_path(ctx.workspace_name, env_info.cc_path),
+            "ld": execroot_to_runfiles_path(ctx.workspace_name, env_info.ld),
+            "wasm_ld": execroot_to_runfiles_path(ctx.workspace_name, env_info.wasm_ld),
             "cpu": env_info.cpu,
-            "musl_sysroot": _execroot_to_runfiles(ctx.workspace_name, env_info.musl_sysroot),
+            "musl_sysroot": execroot_to_runfiles_path(ctx.workspace_name, env_info.musl_sysroot),
         }),
     )
 

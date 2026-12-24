@@ -12,12 +12,16 @@ exports_files(
 bzl_library(
     name = "blood_repository",
     srcs = ["blood_repository.bzl"],
-    deps = ["@bazel_tools//tools/build_defs/repo:utils.bzl"],
+    deps = [
+        "//blood/private:platforms",
+        "@bazel_tools//tools/build_defs/repo:utils.bzl",
+    ],
 )
 
 bzl_library(
     name = "toolchains_repo",
     srcs = ["toolchains_repo.bzl"],
+    deps = ["//blood/private:platforms"],
 )
 
 bzl_library(
@@ -31,7 +35,10 @@ bzl_library(
 bzl_library(
     name = "blood_host_toolchain",
     srcs = ["blood_host_toolchain.bzl"],
-    deps = ["@blood_toolchains//private:toolchains"],
+    deps = [
+        "//blood/private:platforms",
+        "@blood_toolchains//private:toolchains",
+    ],
 )
 
 filegroup(

@@ -149,24 +149,6 @@ priv fn stage_manifest_runfiles(rf: bazel.runfiles.Runfiles, manifest_abs: str, 
     .Ok(())
 }
 
-/// Build child environment inheriting all current variables while applying isolated Blood overrides.
-pub fn merge_child_env(inherited: Vec<(str, str)>, overrides: Vec<(str, str)>) -> Vec<str> {
-    let over_keys = Set.new<str>()
-    for (k, _) in overrides {
-        let _ = over_keys.insert(k.clone())
-    }
-    let out: Vec<str> = []
-    for (k, v) in inherited {
-        if !over_keys.contains(k) {
-            out.push("$k=$v")
-        }
-    }
-    for (k, v) in overrides {
-        out.push("$k=$v")
-    }
-    out
-}
-
 priv fn parse_u64_opt(s: str) -> Option<u64> {
     if s.is_empty() { return .None }
     let acc: u64 = 0u64
@@ -339,26 +321,15 @@ priv fn execute_runner(config_path: str, extra_cli: Vec<str>) -> u8 needs { std.
         return 1u8
     }
 
-    let overrides: Vec<(str, str)> = [
-        ("HOME", home_dir),
-        ("XDG_CACHE_HOME", xdg_cache),
-        ("XDG_STATE_HOME", xdg_state),
-        ("TMPDIR", sub_tmp),
-        ("BLOOD_TOOLCHAIN", "local"),
-        ("BLOOD_TOOLCHAIN_AUTO", "0"),
-        ("BLOOD_OFFLINE", "1"),
-        ("BLOOD_CALLS", "off"),
-        ("BLOOD_STD_STORE", std_store_abs),
-    ]
-    let eff_path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+    let windows = std.os.windows()
+    let overrides = rules_blood.host.isolation_env(home_dir, xdg_cache, xdg_state, sub_tmp, std_store_abs, windows)
+    let eff_path = std.sys.Env.var("PATH") ?? rules_blood.host.default_path(windows)
     if !cfg.cc.is_empty() {
         match resolve_path(rf, cfg.cc) {
             .Ok(p) => {
                 overrides.push(("BLOOD_CC", p.clone()))
                 let cc_dir: Option<str> = try std.path.parent(p)
-                if cc_dir is .Some(d) {
-                    if !d.is_empty() { eff_path = "$d:$eff_path" }
-                }
+                eff_path = rules_blood.host.prepend_path(cc_dir ?? "", eff_path, windows)
             }
             .Err(e) => { std.sys.Stdio.eprintln("rules_blood runner: $e"); return 1u8 }
         }
@@ -368,13 +339,11 @@ priv fn execute_runner(config_path: str, extra_cli: Vec<str>) -> u8 needs { std.
             .Ok(p) => {
                 overrides.push(("BLOOD_LD", p.clone()))
                 let ld_dir: Option<str> = try std.path.parent(p)
-                if ld_dir is .Some(d) {
-                    if !d.is_empty() { eff_path = "$d:$eff_path" }
-                }
-                if is_lld_path(p) {
+                eff_path = rules_blood.host.prepend_path(ld_dir ?? "", eff_path, windows)
+                if !windows && is_lld_path(p) {
                     let bin_dir = std.path.join(work_root, "bin")
                     if setup_lld_shim(bin_dir, p) {
-                        eff_path = "$bin_dir:$eff_path"
+                        eff_path = rules_blood.host.prepend_path(bin_dir, eff_path, windows)
                         let prev_cp = std.sys.Env.var("COMPILER_PATH") ?? ""
                         let eff_cp = if prev_cp.is_empty() { bin_dir } else { "$bin_dir:$prev_cp" }
                         overrides.push(("COMPILER_PATH", eff_cp))
@@ -389,9 +358,7 @@ priv fn execute_runner(config_path: str, extra_cli: Vec<str>) -> u8 needs { std.
             .Ok(p) => {
                 overrides.push(("BLOOD_WASM_LD", p.clone()))
                 let wld_dir: Option<str> = try std.path.parent(p)
-                if wld_dir is .Some(d) {
-                    if !d.is_empty() { eff_path = "$d:$eff_path" }
-                }
+                eff_path = rules_blood.host.prepend_path(wld_dir ?? "", eff_path, windows)
             }
             .Err(e) => { std.sys.Stdio.eprintln("rules_blood runner: $e"); return 1u8 }
         }
@@ -407,7 +374,7 @@ priv fn execute_runner(config_path: str, extra_cli: Vec<str>) -> u8 needs { std.
         }
     }
     let inherited = std.sys.Env.vars()
-    let child_env = merge_child_env(inherited, overrides)
+    let child_env = rules_blood.host.merge_env(inherited, overrides, windows)
 
     if cfg.kind == "lint" {
         let args: Vec<str> = ["lint"]

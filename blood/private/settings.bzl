@@ -80,6 +80,7 @@ def _blood_settings_impl(ctx):
         check_libraries = ctx.attr.check_libraries[BuildSettingInfo].value,
         use_worker = ctx.attr.bootstrapped[BuildSettingInfo].value and ctx.attr.use_worker[BuildSettingInfo].value,
         runner = ctx.attr.runner[BuildSettingInfo].value if ctx.attr.bootstrapped[BuildSettingInfo].value else "sh",
+        bootstrapped = ctx.attr.bootstrapped[BuildSettingInfo].value,
         bloodopts = ctx.attr.bloodopt[BuildSettingInfo].value,
     )
 

@@ -107,6 +107,35 @@ jobs:
       - name: Run tests under multiplex persistent Blood worker
         run: bazelisk --bazelrc=.github/workflows/ci.bazelrc test --blood_worker=true //blood/runfiles/... //tests/...
 
+  windows:
+    name: Test (windows-2025)
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      # A short output base keeps paths inside the Blood SDK under Windows' 260-character limit.
+      - name: Run Blood tests without a POSIX shell
+        shell: pwsh
+        run: >
+          bazelisk --output_base=C:/b test --verbose_failures
+          //blood/private/tools:all
+          //blood/runfiles/...
+          //tests:windows_tests
+          //tests/multi_package:math_test
+          //tests/multi_package:math_lint_test
+          //tests/simple_binary:hello_test
+          //tests/simple_binary:hello_vm_test
+
+      - name: Build and test with the persistent worker
+        shell: pwsh
+        run: >
+          bazelisk --output_base=C:/b test --verbose_failures --blood_worker=true
+          //tests/multi_package:app
+          //tests/multi_package:math_test
+          //tests/simple_binary:hello
+          //tests/simple_binary:hello_test
+
   integration:
     name: Integration (${{ matrix.os }} / ${{ matrix.label }})
     runs-on: ${{ matrix.os }}

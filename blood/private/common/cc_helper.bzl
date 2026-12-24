@@ -29,13 +29,17 @@ def find_cc_toolchain(ctx, *, mandatory = False, features = [], disabled_feature
     )
     return cc_toolchain, feature_configuration
 
+def _strip_exe(name):
+    return name[:-4] if name.lower().endswith(".exe") else name
+
 def _basename(path):
     return path.rpartition("/")[-1]
 
 def _is_clang_basename(name):
-    lower = name.lower()
-    if lower.endswith(".exe"):
-        lower = lower[:-4]
+    lower = _strip_exe(name.lower())
+    if lower == "clang-cl":
+        # Accepts MSVC options rather than the GNU ones Blood passes.
+        return False
     return (
         lower == "clang" or
         lower.startswith("clang-") or
@@ -45,7 +49,21 @@ def _is_clang_basename(name):
         "-clang-" in lower
     )
 
-def resolve_clang_from_cc_toolchain(cc_toolchain, feature_configuration):
+def gnu_clang_path(path):
+    """Map the path of `clang-cl` to the `clang` driver that LLVM installs beside it.
+
+    Args:
+        path: str, C compiler path.
+
+    Returns:
+        The path of `clang` if `path` names `clang-cl`, else `path`.
+    """
+    head, sep, name = path.replace("\\", "/").rpartition("/")
+    if _strip_exe(name.lower()) != "clang-cl":
+        return path
+    return head + sep + "clang" + name[len("clang-cl"):]
+
+def resolve_clang_from_cc_toolchain(cc_toolchain, feature_configuration, *, target_os = ""):
     """Inspect a Bazel `cc_toolchain` for Clang and sibling LLD/wasm-ld tools.
 
     Blood's compiler checks the basename of `BLOOD_CC` to identify Clang drivers
@@ -56,6 +74,7 @@ def resolve_clang_from_cc_toolchain(cc_toolchain, feature_configuration):
     Args:
         cc_toolchain: Optional `CcToolchainInfo` provider.
         feature_configuration: Optional C++ `FeatureConfiguration`.
+        target_os: Target OS; Windows links use the `lld-link` that Clang finds, not `ld.lld`.
 
     Returns:
         `struct(cc_path, ld_path, wasm_ld_path, tool_files)`.
@@ -75,6 +94,7 @@ def resolve_clang_from_cc_toolchain(cc_toolchain, feature_configuration):
         feature_configuration = feature_configuration,
         action_name = ACTION_NAMES.c_compile,
     )
+    c_compiler = gnu_clang_path(c_compiler or "")
     if not c_compiler or not _is_clang_basename(_basename(c_compiler)):
         return empty
 
@@ -85,7 +105,7 @@ def resolve_clang_from_cc_toolchain(cc_toolchain, feature_configuration):
         for f in cc_toolchain.all_files.to_list():
             if f.dirname != bin_dir:
                 continue
-            if f.basename in ("ld.lld", "ld.lld.exe") and ld_path == None:
+            if f.basename in ("ld.lld", "ld.lld.exe") and ld_path == None and target_os != "windows":
                 ld_path = f.path
             elif f.basename in ("wasm-ld", "wasm-ld.exe") and wasm_ld_path == None:
                 wasm_ld_path = f.path
@@ -336,5 +356,6 @@ cc_helper = struct(
     create_blood_cc_info = create_blood_cc_info,
     extract_cdeps_from_cc_infos = extract_cdeps_from_cc_infos,
     find_cc_toolchain = find_cc_toolchain,
+    gnu_clang_path = gnu_clang_path,
     resolve_clang_from_cc_toolchain = resolve_clang_from_cc_toolchain,
 )

@@ -11,6 +11,10 @@
     "macos-arm64": {
       "url": "https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-macos-arm64.tar.gz",
       "sha256": "c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4"
+    },
+    "windows-x86_64": {
+      "url": "https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-windows-x86_64.zip",
+      "sha256": "52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff"
     }
   },
   "0.0.21": {
@@ -25,6 +29,10 @@
     "macos-arm64": {
       "url": "https://github.com/anomalyco/blood/releases/download/v0.0.21/blood-0.0.21-macos-arm64.tar.gz",
       "sha256": "6e9ab48ee402bbec2d22ac5fcf414ab01d2fe5faec5a52c6204df1d299245f5a"
+    },
+    "windows-x86_64": {
+      "url": "https://github.com/anomalyco/blood/releases/download/v0.0.21/blood-0.0.21-windows-x86_64.zip",
+      "sha256": "14a9f40f751ad9c623b910f37febeb1b6077b25432b237b0650890751e27f664"
     }
   },
   "0.0.20": {

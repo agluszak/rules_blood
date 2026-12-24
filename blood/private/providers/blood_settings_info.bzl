@@ -16,7 +16,8 @@ BloodSettingsInfo = provider(
         "musl_sysroot": "str: Explicit musl sysroot for `BLOOD_MUSL_SYSROOT`, or empty.",
         "check_libraries": "bool: Whether `blood_library` targets register `BloodCheck` validation actions.",
         "use_worker": "bool: Whether Blood compile/check/lint actions use the Bazel JSON multiplex persistent worker.",
-        "runner": "str: Action runner backend when not using workers (`sh` or `blood`).",
+        "runner": "str: Action runner backend when not using workers (`sh` or `blood`). Windows hosts always use `blood`.",
+        "bootstrapped": "bool: False while building the internal tools that run Blood actions.",
         "bloodopts": "list[str]: Additional compiler flags appended to `blood build`.",
     },
 )

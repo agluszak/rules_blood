@@ -184,8 +184,8 @@ def parse_blood_sha256sums(content, *, version, base_url):
         (err, dict[platform, struct(url, sha256)])
     """
     expected_files = {
-        "blood-{}-{}.tar.gz".format(version, platform): platform
-        for platform in PLATFORMS
+        "blood-{}-{}{}".format(version, platform, meta.archive_ext): platform
+        for platform, meta in PLATFORMS.items()
     }
     found = {}
     base = base_url.rstrip("/")

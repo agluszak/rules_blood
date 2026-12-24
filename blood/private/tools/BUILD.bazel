@@ -33,6 +33,27 @@ blood_lint_test(
     target = ":junit_lib",
 )
 
+blood_library(
+    name = "host_lib",
+    package_name = "rules_blood.host",
+    srcs = ["host_env.blood"],
+    caps = [],
+    visibility = ["//blood:__subpackages__"],
+)
+
+blood_test(
+    name = "host_env_test",
+    size = "small",
+    srcs = ["host_env_tests.blood"],
+    lib = ":host_lib",
+)
+
+blood_lint_test(
+    name = "host_env_lint_test",
+    size = "small",
+    target = ":host_lib",
+)
+
 blood_bootstrap_binary(
     name = "blood_runner",
     package_name = "rules_blood.runner",
@@ -40,6 +61,7 @@ blood_bootstrap_binary(
     entry = "rules_blood.runner.main",
     visibility = ["//visibility:public"],
     deps = [
+        ":host_lib",
         ":junit_lib",
         "//blood/runfiles",
     ],
@@ -54,6 +76,7 @@ blood_test(
         "blood_runner_tests.blood",
     ],
     deps = [
+        ":host_lib",
         ":junit_lib",
         "//blood/runfiles",
     ],
@@ -71,6 +94,23 @@ blood_bootstrap_binary(
     srcs = ["blood_worker.blood"],
     entry = "rules_blood.worker.main",
     visibility = ["//visibility:public"],
+    deps = [":host_lib"],
+)
+
+config_setting(
+    name = "bootstrapping",
+    flag_values = {"//blood/settings:bootstrapped": "False"},
+)
+
+# The action tool of every Blood rule. Bootstrap tools never run it, so while building them this
+# points at a source file instead, which lets the worker itself depend on Blood libraries.
+alias(
+    name = "action_tool",
+    actual = select({
+        ":bootstrapping": "blood_action.sh",
+        "//conditions:default": ":blood_worker",
+    }),
+    visibility = ["//visibility:public"],
 )
 
 blood_test(
@@ -81,6 +121,7 @@ blood_test(
         "blood_worker.blood",
         "blood_worker_tests.blood",
     ],
+    deps = [":host_lib"],
 )
 
 blood_lint_test(

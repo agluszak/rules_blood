@@ -57,7 +57,7 @@ Metadata and transitive closure for a Blood package target.
 load("@rules_blood//blood:providers.bzl", "BloodSettingsInfo")
 
 BloodSettingsInfo(<a href="#BloodSettingsInfo-mode">mode</a>, <a href="#BloodSettingsInfo-opt">opt</a>, <a href="#BloodSettingsInfo-lto">lto</a>, <a href="#BloodSettingsInfo-pgo">pgo</a>, <a href="#BloodSettingsInfo-sanitizer">sanitizer</a>, <a href="#BloodSettingsInfo-symbols">symbols</a>, <a href="#BloodSettingsInfo-cpu">cpu</a>, <a href="#BloodSettingsInfo-cc">cc</a>, <a href="#BloodSettingsInfo-wasm_ld">wasm_ld</a>, <a href="#BloodSettingsInfo-ld">ld</a>, <a href="#BloodSettingsInfo-musl_sysroot">musl_sysroot</a>,
-                  <a href="#BloodSettingsInfo-check_libraries">check_libraries</a>, <a href="#BloodSettingsInfo-use_worker">use_worker</a>, <a href="#BloodSettingsInfo-runner">runner</a>, <a href="#BloodSettingsInfo-bloodopts">bloodopts</a>)
+                  <a href="#BloodSettingsInfo-check_libraries">check_libraries</a>, <a href="#BloodSettingsInfo-use_worker">use_worker</a>, <a href="#BloodSettingsInfo-runner">runner</a>, <a href="#BloodSettingsInfo-bootstrapped">bootstrapped</a>, <a href="#BloodSettingsInfo-bloodopts">bloodopts</a>)
 </pre>
 
 Resolved Blood compilation settings derived from Bazel flags and build settings.
@@ -79,7 +79,8 @@ Resolved Blood compilation settings derived from Bazel flags and build settings.
 | <a id="BloodSettingsInfo-musl_sysroot"></a>musl_sysroot |  str: Explicit musl sysroot for `BLOOD_MUSL_SYSROOT`, or empty.    |
 | <a id="BloodSettingsInfo-check_libraries"></a>check_libraries |  bool: Whether `blood_library` targets register `BloodCheck` validation actions.    |
 | <a id="BloodSettingsInfo-use_worker"></a>use_worker |  bool: Whether Blood compile/check/lint actions use the Bazel JSON multiplex persistent worker.    |
-| <a id="BloodSettingsInfo-runner"></a>runner |  str: Action runner backend when not using workers (`sh` or `blood`).    |
+| <a id="BloodSettingsInfo-runner"></a>runner |  str: Action runner backend when not using workers (`sh` or `blood`). Windows hosts always use `blood`.    |
+| <a id="BloodSettingsInfo-bootstrapped"></a>bootstrapped |  bool: False while building the internal tools that run Blood actions.    |
 | <a id="BloodSettingsInfo-bloodopts"></a>bloodopts |  list[str]: Additional compiler flags appended to `blood build`.    |
 
 
@@ -122,7 +123,7 @@ load("@rules_blood//blood:providers.bzl", "BloodToolchainInfo")
 
 BloodToolchainInfo(<a href="#BloodToolchainInfo-blood_exe">blood_exe</a>, <a href="#BloodToolchainInfo-blood_exe_path">blood_exe_path</a>, <a href="#BloodToolchainInfo-blood_dev_exe">blood_dev_exe</a>, <a href="#BloodToolchainInfo-std_store_dir">std_store_dir</a>, <a href="#BloodToolchainInfo-std_store_files">std_store_files</a>,
                    <a href="#BloodToolchainInfo-version">version</a>, <a href="#BloodToolchainInfo-cc">cc</a>, <a href="#BloodToolchainInfo-wasm_ld">wasm_ld</a>, <a href="#BloodToolchainInfo-validation">validation</a>, <a href="#BloodToolchainInfo-all_files">all_files</a>, <a href="#BloodToolchainInfo-runfiles_blood_path">runfiles_blood_path</a>,
-                   <a href="#BloodToolchainInfo-runfiles_std_store_dir">runfiles_std_store_dir</a>, <a href="#BloodToolchainInfo-is_path_toolchain">is_path_toolchain</a>)
+                   <a href="#BloodToolchainInfo-runfiles_std_store_dir">runfiles_std_store_dir</a>, <a href="#BloodToolchainInfo-is_path_toolchain">is_path_toolchain</a>, <a href="#BloodToolchainInfo-exec_windows">exec_windows</a>)
 </pre>
 
 Resolved Blood compiler toolchain for the execution platform.
@@ -144,5 +145,6 @@ Resolved Blood compiler toolchain for the execution platform.
 | <a id="BloodToolchainInfo-runfiles_blood_path"></a>runfiles_blood_path |  str: Runfiles-relative path to `blood`, or absolute path for path toolchains.    |
 | <a id="BloodToolchainInfo-runfiles_std_store_dir"></a>runfiles_std_store_dir |  str: Runfiles-relative path to `std-store`, or absolute path for path toolchains.    |
 | <a id="BloodToolchainInfo-is_path_toolchain"></a>is_path_toolchain |  bool: True when backed by absolute host paths rather than Bazel-managed files.    |
+| <a id="BloodToolchainInfo-exec_windows"></a>exec_windows |  bool: True when the compiler runs on Windows, where actions cannot use `/bin/sh`.    |
 
 

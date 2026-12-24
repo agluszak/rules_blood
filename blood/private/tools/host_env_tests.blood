@@ -1,0 +1,47 @@
+namespace rules_blood.host
+
+test "merge_env preserves inherited vars and applies overrides" {
+    let inherited: Vec<(str, str)> = [
+        ("PATH", "/usr/bin"),
+        ("HOME", "/orig/home"),
+        ("USER_VAR", "keep-me"),
+    ]
+    let overrides: Vec<(str, str)> = [
+        ("HOME", "/isolated/home"),
+        ("BLOOD_OFFLINE", "1"),
+    ]
+    let merged = merge_env(inherited, overrides, false)
+    assert merged.len() == 4u64
+    assert merged.contains("PATH=/usr/bin")
+    assert merged.contains("USER_VAR=keep-me")
+    assert merged.contains("HOME=/isolated/home")
+    assert merged.contains("BLOOD_OFFLINE=1")
+    assert !merged.contains("HOME=/orig/home")
+}
+
+test "merge_env ignores the case of names only on Windows" {
+    let inherited: Vec<(str, str)> = [("Path", "C:\\orig"), ("SystemRoot", "C:\\Windows")]
+    let overrides: Vec<(str, str)> = [("PATH", "C:\\new")]
+    let win = merge_env(inherited, overrides, true)
+    assert win.len() == 2u64
+    assert win.contains("PATH=C:\\new")
+    assert win.contains("SystemRoot=C:\\Windows")
+    assert merge_env(inherited, overrides, false).len() == 3u64
+}
+
+test "prepend_path uses the host separator" {
+    assert prepend_path("/a", "/b:/c", false) == "/a:/b:/c"
+    assert prepend_path("C:\\a", "C:\\b;C:\\c", true) == "C:\\a;C:\\b;C:\\c"
+    assert prepend_path("/a", "", false) == "/a"
+    assert prepend_path("", "/b", false) == "/b"
+}
+
+test "isolation_env redirects Windows temp and cache directories" {
+    let win = merge_env([], isolation_env("h", "c", "s", "t", "std", true), true)
+    assert win.contains("TEMP=t")
+    assert win.contains("TMP=t")
+    assert win.contains("LOCALAPPDATA=c")
+    let posix = merge_env([], isolation_env("h", "c", "s", "t", "std", false), false)
+    assert posix.contains("TMPDIR=t")
+    assert !posix.contains("TEMP=t")
+}

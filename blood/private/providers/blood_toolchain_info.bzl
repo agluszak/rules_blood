@@ -16,5 +16,6 @@ BloodToolchainInfo = provider(
         "runfiles_blood_path": "str: Runfiles-relative path to `blood`, or absolute path for path toolchains.",
         "runfiles_std_store_dir": "str: Runfiles-relative path to `std-store`, or absolute path for path toolchains.",
         "is_path_toolchain": "bool: True when backed by absolute host paths rather than Bazel-managed files.",
+        "exec_windows": "bool: True when the compiler runs on Windows, where actions cannot use `/bin/sh`.",
     },
 )

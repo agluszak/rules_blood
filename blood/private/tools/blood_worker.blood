@@ -215,6 +215,19 @@ priv fn is_abandoned(root: str, now_ns: i64) -> bool needs { std.sys.Fs } {
     }
 }
 
+/// Remove `root`, deleting the owner file last: without it, no later worker would reclaim a root
+/// whose removal failed partway. Returns whether the root is gone.
+pub fn remove_root_tree(root: str) -> bool needs { std.sys.Fs } {
+    let entries_opt: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(root)
+    for entry in entries_opt ?? [] {
+        if entry.name == OWNER_LOCK { continue }
+        let done: Option<()> = try std.sys.Fs.remove_tree(std.path.join(root, entry.name))
+        if done is .None { return false }
+    }
+    let gone: Option<()> = try std.sys.Fs.remove_tree(root)
+    gone is .Some(_)
+}
+
 /// Remove worker roots next to `own_root` whose owner died without cleaning up. Roots without
 /// an owner file are left alone. Returns how many were removed.
 pub fn sweep_abandoned_roots(own_root: str, now_ns: i64) -> u64 needs { std.sys.Fs } {
@@ -227,8 +240,7 @@ pub fn sweep_abandoned_roots(own_root: str, now_ns: i64) -> u64 needs { std.sys.
         if !entry.name.starts_with(".$ROOT_PREFIX") { continue }
         let root = std.path.join(base, entry.name)
         if root != own_root && is_abandoned(root, now_ns) {
-            let done: Option<()> = try std.sys.Fs.remove_tree(root)
-            if done is .Some(_) { removed += 1 }
+            if remove_root_tree(root) { removed += 1 }
         }
     }
     removed
@@ -237,8 +249,7 @@ pub fn sweep_abandoned_roots(own_root: str, now_ns: i64) -> u64 needs { std.sys.
 /// Remove `root`, retrying because a compiler child that is still exiting can add files.
 priv fn remove_root(root: str) needs { std.sys.Fs, std.sys.Clock } {
     for _ in 0..20 {
-        let done: Option<()> = try std.sys.Fs.remove_tree(root)
-        if done is .Some(_) { return }
+        if remove_root_tree(root) { return }
         let exists: Option<bool> = try std.sys.Fs.exists(root)
         if !(exists ?? true) { return }
         std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
@@ -392,7 +403,7 @@ priv fn exit_to_i64(exit: std.sys.Exit) -> i64 {
     }
 }
 
-priv fn execute_action(execroot: str, lane_root: str, path_env: str, raw_args: Vec<str>) -> ExecOutcome needs { std.sys.Fs, std.sys.Process } {
+priv fn execute_action(execroot: str, lane_root: str, path_env: str, host_env: Vec<(str, str)>, raw_args: Vec<str>) -> ExecOutcome needs { std.sys.Fs, std.sys.Process } {
     let parsed = match parse_action_args(raw_args) {
         .Ok(p) => p
         .Err(msg) => return ExecOutcome { exit_code: 2i64, output: "rules_blood worker: $msg\n" }
@@ -462,56 +473,43 @@ priv fn execute_action(execroot: str, lane_root: str, path_env: str, raw_args: V
     std.sys.in_dir(mut cmd, ws_dir)
 
     let eff_path = path_env.clone()
-    let env_entries: Vec<str> = [
-        "HOME=$home_dir",
-        "XDG_CACHE_HOME=$xdg_cache",
-        "XDG_STATE_HOME=$xdg_state",
-        "TMPDIR=$tmp_dir",
-        "BLOOD_TOOLCHAIN=local",
-        "BLOOD_TOOLCHAIN_AUTO=0",
-        "BLOOD_OFFLINE=1",
-        "BLOOD_CALLS=off",
-        "BLOOD_STD_STORE=$std_store_abs",
-    ]
+    let windows = std.os.windows()
+    let overrides = rules_blood.host.isolation_env(home_dir, xdg_cache, xdg_state, tmp_dir, std_store_abs, windows)
     if !parsed.cc.is_empty() {
         let cc_abs = abs_path(execroot, parsed.cc)
-        env_entries.push("BLOOD_CC=$cc_abs")
+        overrides.push(("BLOOD_CC", cc_abs.clone()))
         let cc_dir: Option<str> = try std.path.parent(cc_abs)
-        if cc_dir is .Some(d) {
-            if !d.is_empty() { eff_path = "$d:$eff_path" }
-        }
+        eff_path = rules_blood.host.prepend_path(cc_dir ?? "", eff_path, windows)
     }
     if !parsed.wasm_ld.is_empty() {
         let wld_abs = abs_path(execroot, parsed.wasm_ld)
-        env_entries.push("BLOOD_WASM_LD=$wld_abs")
+        overrides.push(("BLOOD_WASM_LD", wld_abs.clone()))
         let wld_dir: Option<str> = try std.path.parent(wld_abs)
-        if wld_dir is .Some(d) {
-            if !d.is_empty() { eff_path = "$d:$eff_path" }
-        }
+        eff_path = rules_blood.host.prepend_path(wld_dir ?? "", eff_path, windows)
     }
     if !parsed.ld.is_empty() {
         let ld_abs = abs_path(execroot, parsed.ld)
-        env_entries.push("BLOOD_LD=$ld_abs")
+        overrides.push(("BLOOD_LD", ld_abs.clone()))
         let ld_dir: Option<str> = try std.path.parent(ld_abs)
-        if ld_dir is .Some(d) {
-            if !d.is_empty() { eff_path = "$d:$eff_path" }
-        }
-        if is_lld_path(ld_abs) {
+        eff_path = rules_blood.host.prepend_path(ld_dir ?? "", eff_path, windows)
+        if !windows && is_lld_path(ld_abs) {
             let bin_dir = std.path.join(lane_root, "bin")
             if setup_lld_shim(bin_dir, ld_abs) {
-                eff_path = "$bin_dir:$eff_path"
-                env_entries.push("COMPILER_PATH=$bin_dir")
+                eff_path = rules_blood.host.prepend_path(bin_dir, eff_path, windows)
+                overrides.push(("COMPILER_PATH", bin_dir))
             }
         }
     }
-    env_entries.push("PATH=$eff_path")
+    overrides.push(("PATH", eff_path))
     if !parsed.cpu.is_empty() {
-        env_entries.push("BLOOD_CPU=${parsed.cpu}")
+        overrides.push(("BLOOD_CPU", parsed.cpu.clone()))
     }
     if !parsed.musl_sysroot.is_empty() {
-        env_entries.push("BLOOD_MUSL_SYSROOT=${abs_path(execroot, parsed.musl_sysroot)}")
+        overrides.push(("BLOOD_MUSL_SYSROOT", abs_path(execroot, parsed.musl_sysroot)))
     }
-    cmd.env = .Some(env_entries)
+    // Windows programs, and Clang's search for the Windows SDK, rely on inherited variables.
+    let inherited: Vec<(str, str)> = if windows { host_env.clone() } else { [] }
+    cmd.env = .Some(rules_blood.host.merge_env(inherited, overrides, windows))
 
     let out = try { std.sys.Process.run_status(cmd)? } catch {
         std.sys.IoError { kind, .. } => return ExecOutcome { exit_code: 1i64, output: "rules_blood worker: failed to spawn blood: ${kind.message()}\n" }
@@ -576,6 +574,7 @@ priv fn worker_lane_loop(
         execroot: str,
         worker_root: str,
         path_env: str,
+        host_env: Vec<(str, str)>,
         req_ch: std.sync.Channel<ParsedWorkRequest>,
         stdout_lock: view std.sync.Mutex<()>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let lane_root = std.path.join(worker_root, "lane_$lane_id")
@@ -587,7 +586,7 @@ priv fn worker_lane_loop(
         let resp = if req.cancel {
             encode_cancelled_response(req.request_id)
         } else {
-            let outcome = execute_action(execroot, lane_root, path_env, req.args)
+            let outcome = execute_action(execroot, lane_root, path_env, host_env, req.args)
             encode_work_response(outcome.exit_code, outcome.output, req.request_id)
         }
         if !write_response_locked(stdout_lock, resp) {
@@ -596,16 +595,16 @@ priv fn worker_lane_loop(
     }
 }
 
-priv fn run_multiplex_loop(execroot: str, worker_root: str, path_env: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+priv fn run_multiplex_loop(execroot: str, worker_root: str, path_env: str, host_env: Vec<(str, str)>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let req_ch = std.sync.Channel.new<ParsedWorkRequest>(0u64)
     let stdout_lock = std.sync.Mutex.new<()>(())
 
     let reader_status: u8 = 0u8
     scope {
-        let w0 = fork { worker_lane_loop(0u64, execroot.clone(), worker_root.clone(), path_env.clone(), req_ch, stdout_lock) }
-        let w1 = fork { worker_lane_loop(1u64, execroot.clone(), worker_root.clone(), path_env.clone(), req_ch, stdout_lock) }
-        let w2 = fork { worker_lane_loop(2u64, execroot.clone(), worker_root.clone(), path_env.clone(), req_ch, stdout_lock) }
-        let w3 = fork { worker_lane_loop(3u64, execroot.clone(), worker_root.clone(), path_env.clone(), req_ch, stdout_lock) }
+        let w0 = fork { worker_lane_loop(0u64, execroot.clone(), worker_root.clone(), path_env.clone(), host_env.clone(), req_ch, stdout_lock) }
+        let w1 = fork { worker_lane_loop(1u64, execroot.clone(), worker_root.clone(), path_env.clone(), host_env.clone(), req_ch, stdout_lock) }
+        let w2 = fork { worker_lane_loop(2u64, execroot.clone(), worker_root.clone(), path_env.clone(), host_env.clone(), req_ch, stdout_lock) }
+        let w3 = fork { worker_lane_loop(3u64, execroot.clone(), worker_root.clone(), path_env.clone(), host_env.clone(), req_ch, stdout_lock) }
 
         let buf = std.bytes.Bytes.with_capacity(4096)
         let cursor: u64 = 0
@@ -667,7 +666,7 @@ priv fn run_multiplex_loop(execroot: str, worker_root: str, path_env: str) -> u8
     reader_status
 }
 
-priv fn run_once(execroot: str, worker_root: str, path_env: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn run_once(execroot: str, worker_root: str, path_env: str, host_env: Vec<(str, str)>, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let expanded = match expand_param_file(args) {
         .Ok(a) => a
         .Err(msg) => {
@@ -675,7 +674,7 @@ priv fn run_once(execroot: str, worker_root: str, path_env: str, args: Vec<str>)
             return 2u8
         }
     }
-    let outcome = execute_action(execroot, worker_root, path_env, expanded)
+    let outcome = execute_action(execroot, worker_root, path_env, host_env, expanded)
     if !outcome.output.is_empty() {
         std.sys.Stdio.eprintln(outcome.output)
     }
@@ -684,7 +683,7 @@ priv fn run_once(execroot: str, worker_root: str, path_env: str, args: Vec<str>)
 
 /// Run requests while holding `worker_root`'s owner lock, releasing it before returning because
 /// Windows cannot delete an open file.
-priv fn run_locked(execroot: str, worker_root: str, path_env: str, args: Vec<str>, persistent: bool) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+priv fn run_locked(execroot: str, worker_root: str, path_env: str, host_env: Vec<(str, str)>, args: Vec<str>, persistent: bool) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let owner_lock = try { lock_root(worker_root)? } catch {
         std.sys.IoError { kind, .. } => {
             std.sys.Stdio.eprintln("rules_blood worker: cannot lock temp dir: ${kind.message()}")
@@ -692,9 +691,9 @@ priv fn run_locked(execroot: str, worker_root: str, path_env: str, args: Vec<str
         }
     }
     let status = if persistent {
-        run_multiplex_loop(execroot, worker_root, path_env)
+        run_multiplex_loop(execroot, worker_root, path_env, host_env)
     } else {
-        run_once(execroot, worker_root, path_env, args)
+        run_once(execroot, worker_root, path_env, host_env, args)
     }
     std.sys.Fs.close_quiet(move owner_lock)
     status
@@ -717,13 +716,14 @@ pub fn main() -> u8 {
             }
         }
         let worker_root = std.r#test.TempDir.keep(move tmp_dir)
-        let path_env = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+        let path_env = std.sys.Env.var("PATH") ?? rules_blood.host.default_path(std.os.windows())
+        let host_env = std.sys.Env.vars()
         let persistent = args.len() > 0 && args[0] == "--persistent_worker"
         // Open before forking: on Linux, threads inherit the blocked mask that routes signals here.
         let watcher_opt: Option<std.sys.SignalWatcher> = try std.sys.Signals.open([.Term, .Int, .Hup])
         scope {
             let work = fork {
-                let status = run_locked(execroot, worker_root, path_env, args, persistent)
+                let status = run_locked(execroot, worker_root, path_env, host_env, args, persistent)
                 remove_root(worker_root)
                 // The main thread may be parked waiting for a signal, so exit from here.
                 std.sys.Process.exit(status)

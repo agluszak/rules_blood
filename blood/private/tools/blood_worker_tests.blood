@@ -112,3 +112,37 @@ test "sweeps only roots whose owner is gone" {
         assert result == ""
     }
 }
+
+priv fn set_mode(path: str, mode: str) needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("/bin/chmod")
+    std.sys.arg(mut cmd, mode)
+    std.sys.arg(mut cmd, path)
+    let _ = std.sys.Process.run_status(cmd)?
+}
+
+priv fn check_partial_removal(base: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let root = make_root(base, "root")?
+    std.sys.Fs.close_quiet(lock_root(root)?)
+    let stuck = std.path.join(root, "lane_0/home")
+    std.sys.write_text(std.path.join(stuck, "f"), "x")?
+    set_mode(stuck, "500")?
+    let gone = remove_root_tree(root)
+    // A superuser can remove the file anyway.
+    if gone { return "" }
+    let kept = std.sys.Fs.exists(std.path.join(root, OWNER_LOCK))?
+    set_mode(stuck, "700")?
+    if !kept { return "lost the owner file" }
+    if remove_root_tree(root) { "" } else { "could not finish the removal" }
+}
+
+test "a removal that fails partway keeps the owner file" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let base = std.r#test.TempDir.new()?
+        let result = try { check_partial_removal(base.path())? } catch {
+            std.sys.IoError { kind, .. } => kind.message()
+        }
+        std.r#test.TempDir.close(move base)?
+        assert result == ""
+    }
+}

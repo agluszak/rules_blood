@@ -59,6 +59,7 @@ def _parse_sha256sums_test_impl(ctx):
     sums = "\n".join([
         "{}  blood-0.0.21-linux-x86_64.tar.gz".format(_DUMMY_SHA_A),
         "{}  ./blood-0.0.21-macos-arm64.tar.gz".format(_DUMMY_SHA_B),
+        "{}  blood-0.0.21-windows-x86_64.zip".format(_DUMMY_SHA_B),
         "{}  api-diff.txt".format(_DUMMY_SHA_C),
     ])
     err, parsed = parse_blood_sha256sums(
@@ -72,6 +73,11 @@ def _parse_sha256sums_test_impl(ctx):
         env,
         "https://github.com/anomalyco/blood/releases/download/v0.0.21/blood-0.0.21-macos-arm64.tar.gz",
         parsed["macos-arm64"].url,
+    )
+    asserts.equals(
+        env,
+        "https://github.com/anomalyco/blood/releases/download/v0.0.21/blood-0.0.21-windows-x86_64.zip",
+        parsed["windows-x86_64"].url,
     )
     asserts.false(env, "linux-arm64" in parsed)
 
@@ -162,7 +168,11 @@ def _host_toolchain_selection_test_impl(ctx):
     err, _ = host_platform("mac os x", "x86_64")
     asserts.true(env, err != None)
 
-    err, _ = host_platform("windows 11", "amd64")
+    err, plat = host_platform("windows 11", "amd64")
+    asserts.equals(env, None, err)
+    asserts.equals(env, "windows-x86_64", plat)
+
+    err, _ = host_platform("windows 11", "aarch64")
     asserts.true(env, err != None)
 
     fake_toolchains = [

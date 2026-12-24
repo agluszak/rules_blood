@@ -1,6 +1,7 @@
 """Repository rule exposing the host platform's registered Blood SDK to repository rules."""
 
 load("@blood_toolchains//private:toolchains.bzl", "BLOOD_TOOLCHAINS")
+load("//blood/private:platforms.bzl", "PLATFORMS")
 
 _VERSION_ENV = "RULES_BLOOD_HOST_SDK"
 
@@ -28,6 +29,8 @@ def host_platform(os_name, arch):
         os = "linux"
     elif "mac" in os_lower or "darwin" in os_lower:
         os = "macos"
+    elif "windows" in os_lower:
+        os = "windows"
     else:
         return ("Unsupported Blood host OS: {}".format(os_name), None)
 
@@ -42,6 +45,8 @@ def host_platform(os_name, arch):
     platform = "{}-{}".format(os, cpu)
     if platform == "macos-x86_64":
         return ("Prebuilt Blood host toolchains on macOS support arm64 only (got x86_64).", None)
+    if platform == "windows-arm64":
+        return ("Prebuilt Blood host toolchains on Windows support x86_64 only (got arm64).", None)
     return (None, platform)
 
 def select_host_blood(toolchains, platform, requested = ""):
@@ -86,7 +91,10 @@ def _blood_host_toolchain_impl(repository_ctx):
     if err != None:
         fail(err)
 
-    std_store_sysroot = str(blood_label).replace("//:blood", "//:std-store/sysroot.k2")
+    std_store_sysroot = "{}//:{}/sysroot.k2".format(
+        str(blood_label).partition("//")[0],
+        PLATFORMS[platform].std_store,
+    )
 
     repository_ctx.file("BUILD.bazel", """\
 exports_files(["toolchain.bzl"])

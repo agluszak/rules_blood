@@ -9,9 +9,9 @@ Community-maintained Bazel 9+ (Bzlmod-only) rules for the [Blood](https://github
 ## Highlights
 
 - **Bazel 9+ / Bzlmod-only**: zero legacy `WORKSPACE` glue, reproducible module extensions (`reproducible = True`), Bazel 9 Facts API caching for upstream `SHA256SUMS.txt` resolution, and native symbolic macros (`blood_package`).
-- **Lazy hermetic toolchains**: `@blood_toolchains` declares `toolchain()` targets separately from platform SDK repositories, so Bazel downloads only the execution platform's Blood archive (`linux-x86_64`, `linux-arm64`, `macos-arm64`).
+- **Lazy hermetic toolchains**: `@blood_toolchains` declares `toolchain()` targets separately from platform SDK repositories, so Bazel downloads only the execution platform's Blood archive (`linux-x86_64`, `linux-arm64`, `macos-arm64`, `windows-x86_64`).
 - **Decoupled toolchains & ready-made platforms**:
-  - Execution compiler selection (`//blood:toolchain_type`) is decoupled from cross-compilation target triples (`//blood/target:toolchain_type`), with ready-to-use `platform()` targets under `//blood/platforms:*` (Linux glibc/musl, macOS arm64, `wasm32_unknown`, `wasm32_wasi`).
+  - Execution compiler selection (`//blood:toolchain_type`) is decoupled from cross-compilation target triples (`//blood/target:toolchain_type`), with ready-to-use `platform()` targets under `//blood/platforms:*` (Linux glibc/musl, macOS arm64, Windows, `wasm32_unknown`, `wasm32_wasi`).
   - `blood_library` and `blood_lint_test` do not require a C++ toolchain (`fragments = ["cpp"]` is only required for link/test/bench rules).
   - Pairs seamlessly with hermetic `@llvm` toolchains (`clang` + version-matched `ld.lld` + `wasm-ld` for ThinLTO and WebAssembly without host linker leaks).
 - **Hermetic actions, pure-Blood runners & multiplex persistent workers**:
@@ -238,6 +238,16 @@ bazelisk build --platforms=@rules_blood//blood/platforms:linux_arm64_musl //my_p
 
 When paired with a hermetic Clang/LLVM `cc_toolchain` (such as `@llvm` from BCR — see `e2e/llvm_toolchain/`), `rules_blood` automatically picks up `clang` together with its sibling `ld.lld` and `wasm-ld` binaries and isolates linker discovery so ThinLTO and WebAssembly links stay version-matched without host linker interference.
 
+## Windows (experimental)
+
+Windows x86_64 hosts are supported from Blood 0.0.21, whose own Windows port is experimental. Actions need no Bash or other POSIX shell. You need:
+
+- Clang 16+ with `lld-link`, from [LLVM](https://github.com/llvm/llvm-project/releases) or Visual Studio. Blood finds standard installations itself; otherwise set `--@rules_blood//blood/settings:cc=C:/path/to/clang.exe`.
+- Visual Studio Build Tools with the C++ workload and a Windows SDK.
+- A short output base, because paths inside the Blood SDK are long. For example, put `startup --output_base=C:/b` in your `.bazelrc`.
+
+`blood_static_library` is not available for Windows targets; use `blood_shared_library`. Blood can target Windows on Arm (`//blood/platforms:windows_arm64`), but has no compiler release that runs there.
+
 ## Multiplex Persistent Worker & Pure-Blood Action Runner
 
 Enable the 4-lane concurrent pure-Blood Bazel multiplex persistent worker (`supports-multiplex-workers: 1`) to reuse warm Blood `--db` and `$HOME` object caches across actions, or switch one-shot actions off `/bin/sh` to the pure-Blood runner:
@@ -269,7 +279,7 @@ bazelisk build --blood_runner=blood //...
 | `--@rules_blood//blood/settings:musl_sysroot` | `""` | Sets `BLOOD_MUSL_SYSROOT` |
 | `--@rules_blood//blood/settings:check_libraries` | `True` | Toggle `BloodCheck` validation actions on `blood_library` |
 | `--@rules_blood//blood/settings:use_worker` | `False` | Run `Blood*` compilation/check/lint actions through the multiplex persistent worker |
-| `--@rules_blood//blood/settings:runner` | `sh` | Action runner executable: `sh` or `blood` (pure-Blood non-shell runner) |
+| `--@rules_blood//blood/settings:runner` | `sh` | Action runner executable: `sh` or `blood` (pure-Blood non-shell runner). Windows hosts always use `blood` |
 | `--@rules_blood//blood/settings:bloodopt` | `[]` | Extra flags appended to `blood build` |
 | `--@blood_toolchains//:version` | default | Select among multiple registered Blood SDK versions |
 
