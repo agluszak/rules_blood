@@ -71,18 +71,22 @@ priv fn encode_response(id: i64, response: Response) -> str {
     "{\"exitCode\":${response.exit_code},\"output\":${std.json.encode(response.output)},\"requestId\":$id}\n"
 }
 
-// Reads `@file` arguments, one argument a line.
+/// Replace `@file` arguments with the lines of the file, as Bazel does for a worker: `@@name` and
+/// `@repo//label` stay, and a line can name another file.
 priv fn expand_arguments(arguments: [str]) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let out: Vec<str> = []
-    for i in 0..arguments.len() {
-        let argument = arguments[i].clone()
-        if argument.starts_with("@") && argument.len() > 1 {
-            for line in std.sys.Fs.read_text(argument[1..argument.len()].clone())?.lines() {
-                if !line.is_empty() { out.push(line.trim_matches("\r")) }
-            }
-        } else {
+    let rest: Vec<str> = []
+    for i in 0..arguments.len() { rest.push(arguments[arguments.len() - 1 - i].clone()) }
+    while !rest.is_empty() {
+        let argument = rest.pop() ?? ""
+        if !argument.starts_with("@") || argument.starts_with("@@") || argument.contains("//") {
             out.push(argument)
+            continue
         }
+        let lines: Vec<str> = []
+        for line in std.sys.Fs.read_text(argument[1..argument.len()].clone())?.lines() { lines.push(line.trim_matches("\r")) }
+        lines.reverse()
+        rest.append_move(lines)
     }
     out
 }

@@ -50,16 +50,26 @@ test "malformed and truncated requests end the worker" {
     }
 }
 
-test "without the flag a program runs once on its parameter file" {
+test "a program gives the same answer once and as a worker" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.Tasks = std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all("/work")?
-        std.sys.write_text("/work/args", "one\r\ntwo words\n")?
-        let (status, lines, errors) = run("", ["--start", "@/work/args"], 4)?
-        assert status == 0 && lines == [""]
-        assert errors.contains("--start one two words|")
+        std.sys.write_text("/work/args", "one\r\n\ntwo words\n@/work/more\n@@repo//:x\n@repo//:y\n")?
+        std.sys.write_text("/work/more", "three\n")?
+        // Bazel expands the file itself before it sends a request.
+        let expected = "--start one  two words three @@repo//:x @repo//:y|"
+        let input = "{\"arguments\":[\"one\",\"\",\"two words\",\"three\",\"@@repo//:x\",\"@repo//:y\"]}"
+        let (_, lines, _) = run(input, ["--start", "--persistent_worker"], 1)?
+        assert lines == ["{\"exitCode\":0,\"output\":\"$expected\",\"requestId\":0}"]
+        let (status, _, errors) = run("", ["--start", "@/work/args"], 4)?
+        assert status == 0 && errors == "$expected\n"
+    }
+}
+
+test "a program that runs once reports failures" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.Tasks = std.tasks.PoolTasks } {
         let (failed, _, _) = run("", ["fail"], 4)?
         assert failed == 1
-        let (missing, _, _) = run("", ["@/work/missing"], 4)?
-        assert missing == 1
+        let (missing, _, errors) = run("", ["@/work/missing"], 4)?
+        assert missing == 1 && errors.contains("parameter file")
     }
 }
