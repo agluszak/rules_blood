@@ -1,13 +1,9 @@
-/// Bazel JSON multiplex persistent worker (and standalone pure-Blood action runner)
-/// for Blood build, check, and lint actions.
+/// Runs the build, check and lint actions of the Blood rules, once or as a Bazel persistent worker
+/// (`bazel.worker` speaks the protocol). Each worker lane keeps a warm `$HOME` and `--db`.
 ///
-/// Supports both:
-/// 1. `--persistent_worker`: Bazel JSON protocol with `requestId`, concurrent
-///    multiplex execution via `std.tasks.PoolTasks`, per-worker-slot warm `$HOME`
-///    + `--db` caches, and `cancel` handling. Bazel never lets a worker return from `main`:
-///    it sends `SIGTERM` when it retires one, handled by removing the temp root, and
-///    `SIGKILL` on server shutdown, after which the next worker to start reclaims the root.
-/// 2. One-shot CLI / `@paramfile` invocation (zero `/bin/sh` dependency).
+/// Bazel never lets a worker return from `main`: it sends `SIGTERM` when it retires one, handled by
+/// removing the temp root, and `SIGKILL` on server shutdown, after which the next worker to start
+/// reclaims the root.
 namespace rules_blood.worker
 
 pub struct WorkerActionArgs {
@@ -26,17 +22,6 @@ pub struct WorkerActionArgs {
     pub musl_sysroot: str = ""
     pub worker_key: str = "default"
     pub blood_args: Vec<str> = []
-}
-
-pub struct ParsedWorkRequest {
-    pub args: Vec<str>
-    pub request_id: i64
-    pub cancel: bool
-}
-
-pub struct ExecOutcome {
-    pub exit_code: i64
-    pub output: str
 }
 
 /// Parse action arguments (identical flag grammar to `blood_action.sh` plus `--worker-key`).
@@ -85,98 +70,10 @@ pub fn parse_action_args(args: Vec<str>) -> Result<WorkerActionArgs, str> {
     .Ok(parsed)
 }
 
-/// Extract the next complete JSON object from `buf` starting at `start`, returning
-/// `(json_slice, next_pos)` or `.None` if incomplete.
-pub fn extract_next_json_object(buf: [u8], start: u64) -> Option<(str, u64)> {
-    let n = buf.len()
-    let pos = start
-    while pos < n {
-        let b = buf[pos]
-        if b == ' ' || b == '\t' || b == '\r' || b == '\n' {
-            pos += 1
-        } else {
-            break
-        }
-    }
-    if pos >= n || buf[pos] != '{' {
-        return .None
-    }
-
-    let obj_start = pos
-    let depth: u64 = 0
-    let in_str = false
-    let escaped = false
-    while pos < n {
-        let b = buf[pos]
-        if in_str {
-            if escaped {
-                escaped = false
-            } else if b == '\\' {
-                escaped = true
-            } else if b == '"' {
-                in_str = false
-            }
-        } else {
-            if b == '"' {
-                in_str = true
-            } else if b == '{' {
-                depth += 1
-            } else if b == '}' {
-                depth -= 1
-                if depth == 0 {
-                    let slice = buf[obj_start..(pos + 1)]
-                    let txt_opt: Option<str> = try std.text.from_utf8_slice(slice)
-                    if txt_opt is .Some(txt) {
-                        return .Some((txt, pos + 1))
-                    }
-                    return .None
-                }
-            }
-        }
-        pos += 1
-    }
-    .None
-}
-
-/// Encode a Bazel JSON `WorkResponse` line (`{"exitCode":...,"output":...,"requestId":...}\n`).
-pub fn encode_work_response(exit_code: i64, output: str, request_id: i64) -> str {
-    let out_json = std.json.encode(output)
-    "{\"exitCode\":$exit_code,\"output\":$out_json,\"requestId\":$request_id}\n"
-}
-
-/// Encode a Bazel JSON cancelled `WorkResponse` line (`wasCancelled: true`).
-pub fn encode_cancelled_response(request_id: i64) -> str {
-    "{\"exitCode\":0,\"output\":\"\",\"requestId\":$request_id,\"wasCancelled\":true}\n"
-}
-
-/// Parse a Bazel JSON `WorkRequest` into `ParsedWorkRequest { args, request_id, cancel }`.
-pub fn parse_work_request(json_text: str) -> Result<ParsedWorkRequest, str> {
-    let root = try { std.json.Value.parse(json_text)? } catch {
-        std.json.Bad { .. } => return .Err("malformed WorkRequest JSON")
-    }
-    let req_id: i64 = match root.get_view("requestId") {
-        .Some(v) => v.as_i64() ?? 0i64
-        .None => 0i64
-    }
-    let cancel = match root.get_view("cancel") {
-        .Some(v) => v.as_bool() ?? false
-        .None => false
-    }
-    let args: Vec<str> = []
-    if root.get_view("arguments") is .Some(args_val) {
-        if args_val is .List { items } {
-            for i in 0..items.len() {
-                if items.get(i).as_str() is .Some(s) {
-                    args.push(s)
-                }
-            }
-        }
-    }
-    .Ok(ParsedWorkRequest { args, request_id: req_id, cancel })
-}
-
 /// Name prefix passed to `std.test.TempDir`, which adds a leading `.` and a unique suffix.
 pub const ROOT_PREFIX: str = "rules_blood_worker_"
+/// Actions that one worker runs at the same time.
+priv const LANES: u64 = 4
 /// File inside each root that its owner keeps locked for as long as it runs.
 pub const OWNER_LOCK: str = "owner.lock"
 /// Unlocked roots younger than this may belong to a worker that is still starting.
@@ -395,18 +292,18 @@ priv fn setup_lld_shim(bin_dir: str, ld_abs: str) -> bool needs { std.sys.Fs } {
     }
 }
 
-priv fn exit_to_i64(exit: std.sys.Exit) -> i64 {
+priv fn exit_code(exit: std.sys.Exit) -> i32 {
     match exit {
-        .Code { code } => code.to_i64()
-        .Signal { number } => 128i64 + number.to_i64()
-        .Unknown => 1i64
+        .Code { code } => code.to_i32()
+        .Signal { number } => 128 + number.to_i32()
+        .Unknown => 1
     }
 }
 
-priv fn execute_action(execroot: str, lane_root: str, path_env: str, host_env: Vec<(str, str)>, raw_args: Vec<str>) -> ExecOutcome needs { std.sys.Fs, std.sys.Process } {
+priv fn execute_action(execroot: str, lane_root: str, path_env: str, host_env: Vec<(str, str)>, raw_args: Vec<str>) -> bazel.worker.Response needs { std.sys.Fs, std.sys.Process } {
     let parsed = match parse_action_args(raw_args) {
         .Ok(p) => p
-        .Err(msg) => return ExecOutcome { exit_code: 2i64, output: "rules_blood worker: $msg\n" }
+        .Err(msg) => return bazel.worker.Response { exit_code: 2, output: "rules_blood worker: $msg\n" }
     }
 
     let slot_key = sanitize_key(parsed.worker_key)
@@ -448,7 +345,7 @@ priv fn execute_action(execroot: str, lane_root: str, path_env: str, host_env: V
         std.Malformed { .. } => "rules_blood worker: invalid UTF-8 in staging manifest\n"
     }
     if !prep_err.is_empty() {
-        return ExecOutcome { exit_code: 1i64, output: prep_err }
+        return bazel.worker.Response { exit_code: 1, output: prep_err }
     }
 
     let blood_abs = abs_path(execroot, parsed.blood)
@@ -512,12 +409,12 @@ priv fn execute_action(execroot: str, lane_root: str, path_env: str, host_env: V
     cmd.env = .Some(rules_blood.host.merge_env(inherited, overrides, windows))
 
     let out = try { std.sys.Process.run_status(cmd)? } catch {
-        std.sys.IoError { kind, .. } => return ExecOutcome { exit_code: 1i64, output: "rules_blood worker: failed to spawn blood: ${kind.message()}\n" }
+        std.sys.IoError { kind, .. } => return bazel.worker.Response { exit_code: 1, output: "rules_blood worker: failed to spawn blood: ${kind.message()}\n" }
     }
-    let code = exit_to_i64(out.status)
-    if code != 0i64 {
+    let code = exit_code(out.status)
+    if code != 0 {
         let combined = "${out.stdout}${out.stderr}"
-        return ExecOutcome { exit_code: code, output: combined }
+        return bazel.worker.Response { exit_code: code, output: combined }
     }
 
     if !parsed.marker_out.is_empty() {
@@ -529,172 +426,25 @@ priv fn execute_action(execroot: str, lane_root: str, path_env: str, host_env: V
             std.sys.IoError { kind, .. } => "rules_blood worker: failed to write marker: ${kind.message()}\n"
         }
         if !write_err.is_empty() {
-            return ExecOutcome { exit_code: 1i64, output: write_err }
+            return bazel.worker.Response { exit_code: 1, output: write_err }
         }
     }
 
-    ExecOutcome { exit_code: 0i64, output: "" }
-}
-
-priv fn expand_param_file(args: Vec<str>) -> Result<Vec<str>, str> needs { std.sys.Fs } {
-    let out: Vec<str> = []
-    for arg in args {
-        if arg.starts_with("@") && arg.len() > 1 {
-            let pfile = arg[1..arg.len()].clone()
-            let text = try { std.sys.Fs.read_text(pfile)? } catch {
-                std.sys.IoError { kind, .. } => return .Err("failed to read param file '$pfile': ${kind.message()}")
-                std.Malformed { .. } => return .Err("invalid UTF-8 in param file '$pfile'")
-            }
-            for raw_line in text.lines() {
-                let line = if raw_line.ends_with("\r") { raw_line[0..raw_line.len() - 1].clone() } else { raw_line.clone() }
-                if !line.is_empty() {
-                    out.push(line)
-                }
-            }
-        } else {
-            out.push(arg.clone())
-        }
-    }
-    .Ok(out)
-}
-
-priv fn write_response_locked(stdout_lock: view std.sync.Mutex<()>, resp: str) -> bool needs { std.sys.Stdio } {
-    stdout_lock.with { mut _guard =>
-        try {
-            std.sys.Stdio.write_out(resp)?
-            true
-        } catch {
-            std.sys.IoError { .. } => false
-        }
-    }
-}
-
-priv fn worker_lane_loop(
-        lane_id: u64,
-        execroot: str,
-        worker_root: str,
-        path_env: str,
-        host_env: Vec<(str, str)>,
-        req_ch: std.sync.Channel<ParsedWorkRequest>,
-        stdout_lock: view std.sync.Mutex<()>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
-    let lane_root = std.path.join(worker_root, "lane_$lane_id")
-    while true {
-        let req_opt = try { Option<ParsedWorkRequest>.Some(req_ch.recv()?) } catch {
-            std.sync.ChannelClosed {} => Option<ParsedWorkRequest>.None
-        }
-        let .Some(req) = req_opt else { break }
-        let resp = if req.cancel {
-            encode_cancelled_response(req.request_id)
-        } else {
-            let outcome = execute_action(execroot, lane_root, path_env, host_env, req.args)
-            encode_work_response(outcome.exit_code, outcome.output, req.request_id)
-        }
-        if !write_response_locked(stdout_lock, resp) {
-            break
-        }
-    }
-}
-
-priv fn run_multiplex_loop(execroot: str, worker_root: str, path_env: str, host_env: Vec<(str, str)>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
-    let req_ch = std.sync.Channel.new<ParsedWorkRequest>(0u64)
-    let stdout_lock = std.sync.Mutex.new<()>(())
-
-    let reader_status: u8 = 0u8
-    scope {
-        let w0 = fork { worker_lane_loop(0u64, execroot.clone(), worker_root.clone(), path_env.clone(), host_env.clone(), req_ch, stdout_lock) }
-        let w1 = fork { worker_lane_loop(1u64, execroot.clone(), worker_root.clone(), path_env.clone(), host_env.clone(), req_ch, stdout_lock) }
-        let w2 = fork { worker_lane_loop(2u64, execroot.clone(), worker_root.clone(), path_env.clone(), host_env.clone(), req_ch, stdout_lock) }
-        let w3 = fork { worker_lane_loop(3u64, execroot.clone(), worker_root.clone(), path_env.clone(), host_env.clone(), req_ch, stdout_lock) }
-
-        let buf = std.bytes.Bytes.with_capacity(4096)
-        let cursor: u64 = 0
-        while true {
-            while true {
-                let next_opt = extract_next_json_object(buf.view_of(), cursor)
-                let .Some((json_obj, next_pos)) = next_opt else { break }
-                cursor = next_pos
-
-                match parse_work_request(json_obj) {
-                    .Ok(req) => {
-                        match req_ch.send(move req) {
-                            .Ok(_) => ()
-                            .Err(_) => {
-                                reader_status = 1u8
-                                break
-                            }
-                        }
-                    }
-                    .Err(msg) => {
-                        let resp = encode_work_response(1i64, "rules_blood worker: $msg\n", 0i64)
-                        if !write_response_locked(stdout_lock, resp) {
-                            reader_status = 1u8
-                            break
-                        }
-                    }
-                }
-            }
-            if reader_status != 0u8 { break }
-
-            if cursor > 0 {
-                let view = buf.view_of()
-                let remaining = view[cursor..view.len()]
-                let next_buf = std.bytes.Bytes.with_capacity(remaining.len() + 4096)
-                next_buf.push_bytes(remaining)
-                buf = next_buf
-                cursor = 0
-            }
-
-            let got = try { std.sys.Stdio.read_in(mut buf)? } catch {
-                std.sys.IoError { .. } => {
-                    reader_status = 1u8
-                    0u64
-                }
-            }
-            if got == 0u64 {
-                break
-            }
-        }
-
-        std.sync.Channel.close(req_ch)
-        let _ = std.tasks.Task.join_ok(move w0)
-        let _ = std.tasks.Task.join_ok(move w1)
-        let _ = std.tasks.Task.join_ok(move w2)
-        let _ = std.tasks.Task.join_ok(move w3)
-    }
-    let _ = std.sync.Mutex.into_inner(move stdout_lock)
-    std.sync.Channel.release(move req_ch)
-    reader_status
-}
-
-priv fn run_once(execroot: str, worker_root: str, path_env: str, host_env: Vec<(str, str)>, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let expanded = match expand_param_file(args) {
-        .Ok(a) => a
-        .Err(msg) => {
-            std.sys.Stdio.eprintln("rules_blood worker: $msg")
-            return 2u8
-        }
-    }
-    let outcome = execute_action(execroot, worker_root, path_env, host_env, expanded)
-    if !outcome.output.is_empty() {
-        std.sys.Stdio.eprintln(outcome.output)
-    }
-    if outcome.exit_code == 0i64 { 0u8 } else { 1u8 }
+    bazel.worker.Response { exit_code: 0, output: "" }
 }
 
 /// Run requests while holding `worker_root`'s owner lock, releasing it before returning because
 /// Windows cannot delete an open file.
-priv fn run_locked(execroot: str, worker_root: str, path_env: str, host_env: Vec<(str, str)>, args: Vec<str>, persistent: bool) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+priv fn run_locked(execroot: str, worker_root: str, path_env: str, host_env: Vec<(str, str)>, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let owner_lock = try { lock_root(worker_root)? } catch {
         std.sys.IoError { kind, .. } => {
             std.sys.Stdio.eprintln("rules_blood worker: cannot lock temp dir: ${kind.message()}")
             return 1u8
         }
     }
-    let status = if persistent {
-        run_multiplex_loop(execroot, worker_root, path_env, host_env)
-    } else {
-        run_once(execroot, worker_root, path_env, host_env, args)
-    }
+    let status = bazel.worker.serve(args, LANES, |request: bazel.worker.Request| -> bazel.worker.Response {
+        execute_action(execroot, std.path.join(worker_root, "lane_${request.lane}"), path_env, host_env, request.arguments)
+    })
     std.sys.Fs.close_quiet(move owner_lock)
     status
 }
@@ -718,12 +468,12 @@ pub fn main() -> u8 {
         let worker_root = std.r#test.TempDir.keep(move tmp_dir)
         let path_env = std.sys.Env.var("PATH") ?? rules_blood.host.default_path(std.os.windows())
         let host_env = std.sys.Env.vars()
-        let persistent = args.len() > 0 && args[0] == "--persistent_worker"
+        let persistent = args.contains("--persistent_worker")
         // Open before forking: on Linux, threads inherit the blocked mask that routes signals here.
         let watcher_opt: Option<std.sys.SignalWatcher> = try std.sys.Signals.open([.Term, .Int, .Hup])
         scope {
             let work = fork {
-                let status = run_locked(execroot, worker_root, path_env, host_env, args, persistent)
+                let status = run_locked(execroot, worker_root, path_env, host_env, args)
                 remove_root(worker_root)
                 // The main thread may be parked waiting for a signal, so exit from here.
                 std.sys.Process.exit(status)

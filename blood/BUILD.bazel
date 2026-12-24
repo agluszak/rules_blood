@@ -99,6 +99,7 @@ filegroup(
         "//blood/runfiles:all_files",
         "//blood/settings:all_files",
         "//blood/target:all_files",
+        "//blood/worker:all_files",
     ],
     visibility = ["//:__pkg__"],
 )

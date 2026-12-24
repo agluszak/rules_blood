@@ -31,6 +31,7 @@ Community-maintained Bazel 9+ (Bzlmod-only) rules for the [Blood](https://github
   - `blood_test` supports white-box library testing (`lib = ":my_lib"`), standalone tests, native Bazel test sharding (`shard_count`), `--test_filter` forwarding, in-process JUnit XML (`XML_OUTPUT_FILE`), and Blood's `--guard`, `--tag`, `--skip-tag`, `--seed`, `--seeds`, `--fuzz`, and `--trials` flags.
   - `blood_bench` builds and runs `blood bench` microbenchmarks via `bazelisk run`.
   - `@rules_blood//blood/runfiles` provides Bazel runfiles resolution (manifest, directory, and Bzlmod `_repo_mapping`) in pure Blood.
+  - `@rules_blood//blood/worker` turns a Blood program into a multiplex persistent worker for your own rules.
 - **Gazelle v2 plugin (`gazelle/`)**: optional standalone Bzlmod module (`rules_blood_gazelle_plugin`) built on Gazelle v2 (`2.0.0-beta.3`) that generates `blood_library`, `blood_binary`, `blood_test`, `blood_lint_test`, and `blood_bench` rules with cross-package resolution and lazy indexing (`# gazelle:blood_search`).
 
 ## Requirements
@@ -183,6 +184,25 @@ let path = rf.rlocation(std.sys.Env.var("FIXTURE_RLOC") ?? "")?
 let content = std.sys.Fs.read_text(path)?
 ```
 
+## Persistent workers (`@rules_blood//blood/worker`)
+
+Write your own action tools as Bazel persistent workers with the `bazel.worker` library, which `rules_blood` uses for its own actions. The same program also runs as an ordinary one-shot tool:
+
+```blood
+priv fn run(request: bazel.worker.Request) -> bazel.worker.Response {
+    // `request.arguments` includes the lines of the action's parameter file.
+    bazel.worker.Response { exit_code: 0, output: "" }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        bazel.worker.serve(std.os.args(), 4, |request: bazel.worker.Request| -> bazel.worker.Response { run(request) })
+    }
+}
+```
+
+The action needs a parameter file (`args.use_param_file("@%s", use_always = True)`, format `multiline`) and these `execution_requirements`: `"supports-workers": "1"`, `"supports-multiplex-workers": "1"` and `"requires-worker-protocol": "json"`.
+
 ## C/C++ Interop (`CcInfo`)
 
 Blood calling a Bazel `cc_library` (headers, includes, defines, and archives are forwarded automatically):
@@ -304,7 +324,7 @@ bazelisk test //...
 bazelisk test --blood_runner=blood //tests/simple_binary/... //tests/multi_package/...
 
 # Test under multiplex persistent worker mode
-bazelisk test --blood_worker=true //blood/runfiles/... //tests/...
+bazelisk test --blood_worker=true //blood/runfiles/... //blood/worker/... //tests/...
 
 # Run all rules_bazel_integration_test E2E workspaces
 # (e2e/smoke, e2e/llvm_toolchain, e2e/gazelle, e2e/cli_matrix, gazelle/)

@@ -1,0 +1,34 @@
+"""Bazel persistent worker library for Blood programs."""
+
+load("//blood:defs.bzl", "blood_library", "blood_lint_test", "blood_test")
+
+blood_library(
+    name = "worker",
+    package_name = "bazel.worker",
+    srcs = ["worker.blood"],
+    caps = [
+        "Fs",
+        "Scheduler",
+        "Stdio",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+blood_test(
+    name = "worker_test",
+    size = "small",
+    srcs = ["worker_tests.blood"],
+    lib = ":worker",
+)
+
+blood_lint_test(
+    name = "worker_lint_test",
+    size = "small",
+    target = ":worker",
+)
+
+filegroup(
+    name = "all_files",
+    srcs = glob(["*"]),
+    visibility = ["//blood:__pkg__"],
+)

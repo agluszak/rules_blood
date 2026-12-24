@@ -94,7 +94,10 @@ blood_bootstrap_binary(
     srcs = ["blood_worker.blood"],
     entry = "rules_blood.worker.main",
     visibility = ["//visibility:public"],
-    deps = [":host_lib"],
+    deps = [
+        ":host_lib",
+        "//blood/worker",
+    ],
 )
 
 config_setting(
@@ -121,7 +124,10 @@ blood_test(
         "blood_worker.blood",
         "blood_worker_tests.blood",
     ],
-    deps = [":host_lib"],
+    deps = [
+        ":host_lib",
+        "//blood/worker",
+    ],
 )
 
 blood_lint_test(

@@ -1,0 +1,167 @@
+/// Bazel persistent workers and the same program run once.
+///
+/// Speaks Bazel's JSON worker protocol, so the action needs these execution requirements:
+/// `supports-multiplex-workers: 1` and `requires-worker-protocol: json`.
+namespace bazel.worker
+
+/// One action.
+pub struct Request {
+    /// The program's own arguments followed by the lines of the action's parameter file.
+    pub arguments: Vec<str>
+    /// Directory of the action's inputs and outputs relative to the working directory. Empty, unless
+    /// the action also has `supports-multiplex-sandboxing: 1` and Bazel sandboxes workers.
+    pub directory: str
+    /// Number below `lanes` that no other request has at the same time, for state that one request at
+    /// a time can use. A program run once has lane 0.
+    pub lane: u64
+}
+
+pub struct Response {
+    /// Zero for success.
+    pub exit_code: i32
+    /// Text that Bazel shows to the user.
+    pub output: str
+}
+
+priv struct WorkRequest {
+    priv id: i64
+    priv arguments: Vec<str>
+    priv directory: str
+    priv cancel: bool
+}
+
+/// The end of the JSON object that starts at `start`, or `.None` if it is incomplete.
+priv fn object_end(buf: [u8], start: u64) -> Option<u64> {
+    let depth: u64 = 0
+    let quoted = false
+    let at = start
+    while at < buf.len() {
+        let b = buf[at]
+        if quoted {
+            if b == '\\' { at += 1 } else if b == '"' { quoted = false }
+        } else if b == '"' {
+            quoted = true
+        } else if b == '{' {
+            depth += 1
+        } else if b == '}' {
+            depth -= 1
+            if depth == 0 { return .Some(at + 1) }
+        }
+        at += 1
+    }
+    .None
+}
+
+priv fn parse_request(text: [u8]) -> WorkRequest fails { std.json.Bad } {
+    let root = std.json.Cursor.new(text)
+    let arguments: Vec<str> = []
+    if root.opt_field("arguments")? is .Some(list) {
+        let items = list
+        while items.next_elem()? is .Some(item) { arguments.push(item.as_str()?) }
+    }
+    WorkRequest {
+        id: match root.opt_field("requestId")? { .Some(id) => id.as_i64()?, .None => 0 },
+        arguments,
+        directory: root.opt_str("sandboxDir")? ?? "",
+        cancel: match root.opt_field("cancel")? { .Some(cancel) => cancel.as_bool()?, .None => false },
+    }
+}
+
+priv fn encode_response(id: i64, response: Response) -> str {
+    "{\"exitCode\":${response.exit_code},\"output\":${std.json.encode(response.output)},\"requestId\":$id}\n"
+}
+
+// Reads `@file` arguments, one argument a line.
+priv fn expand_arguments(arguments: [str]) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<str> = []
+    for i in 0..arguments.len() {
+        let argument = arguments[i].clone()
+        if argument.starts_with("@") && argument.len() > 1 {
+            for line in std.sys.Fs.read_text(argument[1..argument.len()].clone())?.lines() {
+                if !line.is_empty() { out.push(line.trim_matches("\r")) }
+            }
+        } else {
+            out.push(argument)
+        }
+    }
+    out
+}
+
+priv fn run_lane(lane: u64, startup: Vec<str>, requests: std.sync.Channel<WorkRequest>, stdout: view std.sync.Mutex<()>,
+    handle: |Request| -> Response) needs { std.sys.Stdio, std.tasks.Tasks } {
+    while (try requests.recv()) is .Ok(request) {
+        let arguments = startup.clone()
+        arguments.append_cloned(request.arguments)
+        let response = handle(Request { arguments, directory: request.directory.clone(), lane })
+        let line = encode_response(request.id, response)
+        stdout.with { mut _guard =>
+            let _ = try std.sys.Stdio.write_out(line)
+        }
+    }
+}
+
+/// Read requests until the input ends and pass them to the lanes. Bazel ends a worker by closing its
+/// input or with a signal. Returns false if the input is not a valid stream of requests.
+priv fn read_requests(requests: std.sync.Channel<WorkRequest>) -> bool needs { std.sys.Stdio, std.tasks.Tasks } {
+    let buf = std.bytes.Bytes.with_capacity(65536)
+    while true {
+        let used: u64 = 0
+        let input = buf.view_of()
+        while true {
+            while used < input.len() && std.text.is_ascii_space(input[used]) { used += 1 }
+            if used == input.len() { break }
+            if input[used] != '{' { return false }
+            let .Some(end) = object_end(input, used) else { break }
+            let .Ok(request) = try parse_request(input[used..end]) else { return false }
+            used = end
+            // Every request gets exactly one answer, so cancelling one only means that Bazel stops waiting.
+            if !request.cancel && requests.send(move request).is_err() { return false }
+        }
+        if used > 0 {
+            let rest = std.bytes.Bytes.with_capacity(65536)
+            rest.push_bytes(buf.view_of()[used..buf.len()])
+            buf = rest
+        }
+        let .Ok(count) = try std.sys.Stdio.read_in(mut buf) else { return false }
+        if count == 0 { return buf.len() == 0 }
+    }
+    true
+}
+
+/// Run a program as a Bazel persistent worker if `arguments` has `--persistent_worker`, or once if not.
+/// Pass it `std.os.args()` and return its result from `main`.
+///
+/// `handle` runs one action. A worker calls it from up to `lanes` threads at the same time, and only
+/// the responses may go to standard output.
+pub fn serve(arguments: Vec<str>, lanes: u64, handle: |Request| -> Response) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    let startup = arguments.filter(|a: str| -> bool { a != "--persistent_worker" })
+    if startup.len() == arguments.len() { return run_once(startup, handle) }
+    let requests = std.sync.Channel.new<WorkRequest>(0)
+    let stdout = std.sync.Mutex.new<()>(())
+    let valid = true
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for lane in 0..lanes {
+            tasks.push_linear(fork { run_lane(lane, startup.clone(), requests, stdout, handle) })
+        }
+        valid = read_requests(requests)
+        std.sync.Channel.close(requests)
+        tasks.drain_with { move task => std.tasks.Task.join_ok(move task) }
+    }
+    let _ = std.sync.Mutex.into_inner(move stdout)
+    std.sync.Channel.release(move requests)
+    if !valid { std.sys.Stdio.eprintln("bazel.worker: malformed request") }
+    if valid { 0 } else { 1 }
+}
+
+priv fn run_once(startup: Vec<str>, handle: |Request| -> Response) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let expanded: Option<Vec<str>> = try expand_arguments(startup)
+    let .Some(arguments) = expanded else {
+        std.sys.Stdio.eprintln("bazel.worker: cannot read a parameter file")
+        return 1
+    }
+    let response = handle(Request { arguments, directory: "", lane: 0 })
+    if !response.output.is_empty() { std.sys.Stdio.eprintln(response.output) }
+    if response.exit_code == 0 { 0 } else { 1 }
+}

@@ -1,0 +1,65 @@
+namespace bazel.worker
+
+// Joins the arguments. `fail` as the first one makes the action fail.
+priv fn join(request: Request) -> Response {
+    let failed = request.arguments.len() > 0 && request.arguments[0] == "fail"
+    Response { exit_code: if failed { 3 } else { 0 }, output: "${std.text.join(request.arguments, " ")}|${request.directory}" }
+}
+
+priv fn run(input: str, arguments: Vec<str>, lanes: u64) -> (u8, Vec<str>, str)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks } fails { std.Malformed } {
+    std.sys.Stdio.Capture.feed_text(input)
+    let status = serve(arguments, lanes, |request: Request| -> Response { join(request) })
+    let lines = std.sys.Stdio.Capture.stdout_text()?.trim_end().split("\n")
+    lines.sort()
+    (status, lines, std.sys.Stdio.Capture.stderr_text()?)
+}
+
+test "a worker answers parallel requests exactly once" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let input = ""
+        for id in 1..9 { input.push("{\"arguments\":[\"a{b}\\\"c\",\"$id\"],\"inputs\":[{\"path\":\"x\"}],\"requestId\":$id}\n") }
+        let (status, lines, errors) = run(input, ["--start", "--persistent_worker"], 4)?
+        assert status == 0 && errors.is_empty()
+        assert lines.len() == 8
+        for id in 1..9 {
+            assert lines[id - 1] == "{\"exitCode\":0,\"output\":\"--start a{b}\\\"c $id|\",\"requestId\":$id}"
+        }
+    }
+}
+
+test "failures, sandbox directories and cancellations" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let input = " {\"arguments\":[\"fail\"],\"requestId\":1,\"sandboxDir\":\"box/1\"}{\"requestId\":1,\"cancel\":true}{\"arguments\":[]}"
+        let (status, lines, _) = run(input, ["--persistent_worker"], 1)?
+        assert status == 0
+        assert lines == [
+            "{\"exitCode\":0,\"output\":\"|\",\"requestId\":0}",
+            "{\"exitCode\":3,\"output\":\"fail|box/1\",\"requestId\":1}",
+        ]
+    }
+}
+
+test "malformed and truncated requests end the worker" {
+    for input in ["x", "{\"arguments\":3}", "{\"arguments\":["] {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.Tasks = std.tasks.PoolTasks } {
+            let (status, _, errors) = run(input, ["--persistent_worker"], 2)?
+            assert status == 1
+            assert errors.contains("malformed request")
+        }
+    }
+}
+
+test "without the flag a program runs once on its parameter file" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.tasks.Tasks = std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/work")?
+        std.sys.write_text("/work/args", "one\r\ntwo words\n")?
+        let (status, lines, errors) = run("", ["--start", "@/work/args"], 4)?
+        assert status == 0 && lines == [""]
+        assert errors.contains("--start one two words|")
+        let (failed, _, _) = run("", ["fail"], 4)?
+        assert failed == 1
+        let (missing, _, _) = run("", ["@/work/missing"], 4)?
+        assert missing == 1
+    }
+}
