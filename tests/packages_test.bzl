@@ -13,6 +13,12 @@ load(
     "parse_package_manifest",
 )
 
+# buildifier: disable=bzl-visibility
+load("//blood/private/common:escape_label.bzl", "package_relative_path")
+
+# buildifier: disable=bzl-visibility
+load("//blood/private/repo:blood_packages_repo.bzl", "render_blood_library_build")
+
 def _parse_manifest_test_impl(ctx):
     env = unittest.begin(ctx)
 
@@ -137,15 +143,55 @@ def _github_archive_spec_test_impl(ctx):
 
 github_archive_spec_test = unittest.make(_github_archive_spec_test_impl)
 
+def _package_relative_path_test_impl(ctx):
+    env = unittest.begin(ctx)
+    for short_path, bazel_package, expected in [
+        ("pkg/a/src/a.blood", "pkg/a", "src/a.blood"),
+        ("a.blood", "", "a.blood"),
+        ("../repo+/pkg/a/src/a.blood", "pkg/a", "src/a.blood"),
+        ("../repo+/src/a.blood", "", "src/a.blood"),
+    ]:
+        file = struct(short_path = short_path, basename = "a.blood")
+        asserts.equals(env, expected, package_relative_path(file, bazel_package))
+    return unittest.end(env)
+
+package_relative_path_test = unittest.make(_package_relative_path_test_impl)
+
+def _render_build_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    def render(text):
+        err, info = parse_package_manifest(text)
+        asserts.equals(env, None, err)
+        return render_blood_library_build(info, target_name = "a", dep_labels = [])
+
+    build = render('Package { name: "a" src: "src" ffi: Ffi { common: Link { c_sources: ["native/a.c"] } } }')
+    asserts.true(env, 'src_root = "src"' in build)
+    asserts.true(env, 'c_srcs = ["native/a.c"]' in build)
+    asserts.true(env, 'extra_srcs = glob(["**"]' in build, "C sources can include other files")
+    asserts.false(env, "extra_srcs" in render('Package { name: "a" }'))
+    return unittest.end(env)
+
+render_build_test = unittest.make(_render_build_test_impl)
+
 def packages_test_suite(name):
+    """Declare the tests of package manifests, lock files and generated BUILD files.
+
+    Args:
+        name: Name of the test suite.
+    """
     parse_manifest_test(name = "parse_manifest_test", size = "small")
     parse_lock_test(name = "parse_lock_test", size = "small")
     github_archive_spec_test(name = "github_archive_spec_test", size = "small")
+    package_relative_path_test(name = "package_relative_path_test", size = "small")
+    render_build_test(name = "render_build_test", size = "small")
     native.test_suite(
         name = name,
         tests = [
             ":parse_manifest_test",
             ":parse_lock_test",
             ":github_archive_spec_test",
+            ":package_relative_path_test",
+            ":render_build_test",
         ],
     )

@@ -114,10 +114,9 @@ def package_relative_path(file, bazel_package):
     """
     short = file.short_path
     if short.startswith("../"):
-        # File comes from an external repository; keep a clean relative path
-        # stripped of leading `../<repo>/`.
+        # File comes from an external repository: drop the leading `../<repo>/`.
         parts = short[3:].split("/", 1)
-        return parts[1] if len(parts) == 2 else file.basename
+        short = parts[1] if len(parts) == 2 else file.basename
 
     if bazel_package:
         prefix = bazel_package + "/"

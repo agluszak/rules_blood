@@ -46,7 +46,18 @@ def _render_os_select_expr(common_vals, linux_vals, macos_vals, windows_vals):
         return "{} + {}".format(repr(common_vals), select_expr)
     return select_expr
 
-def _render_blood_library_build(pkg_info, *, target_name, dep_labels, exclude_extra = []):
+def render_blood_library_build(pkg_info, *, target_name, dep_labels, exclude_extra = []):
+    """Render the BUILD file of an imported package.
+
+    Args:
+        pkg_info: Struct returned by `parse_package_manifest`.
+        target_name: Name of the `blood_library`.
+        dep_labels: Labels of the package's Blood dependencies.
+        exclude_extra: Additional glob patterns that are not sources of the package.
+
+    Returns:
+        Text of the BUILD file.
+    """
     excludes = [
         "package.blood",
         "**/*_tests.blood",
@@ -83,7 +94,9 @@ def _render_blood_library_build(pkg_info, *, target_name, dep_labels, exclude_ex
     )
     if c_srcs_expr != None:
         lines.append("    c_srcs = {},".format(c_srcs_expr))
-        lines.append('    c_hdrs = glob(["**/*.h"], allow_empty = True),')
+
+        # C sources can include any other file of the package.
+        lines.append('    extra_srcs = glob(["**"], exclude = ["**/*.blood", "**/BUILD.bazel"], allow_empty = True),')
 
     for attr_name, field_name in (
         ("include_dirs", "include_dirs"),
@@ -174,7 +187,7 @@ def _official_packages_repo_impl(repository_ctx):
 
         repository_ctx.file(
             pkg_dir + "/BUILD.bazel",
-            _render_blood_library_build(info, target_name = target_name, dep_labels = dep_labels),
+            render_blood_library_build(info, target_name = target_name, dep_labels = dep_labels),
         )
         alias_lines.extend([
             "alias(",
@@ -296,7 +309,7 @@ def _locked_source_repo_impl(repository_ctx):
         target_name = name.replace(".", "_")
         repository_ctx.file(
             build_path,
-            _render_blood_library_build(
+            render_blood_library_build(
                 info,
                 target_name = target_name,
                 dep_labels = dep_map.get(name, []),

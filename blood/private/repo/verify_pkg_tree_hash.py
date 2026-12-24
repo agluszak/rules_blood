@@ -22,6 +22,7 @@ import os
 import stat
 import struct
 import sys
+from array import array
 
 # Official BLAKE3 constants
 _IV = (
@@ -37,6 +38,18 @@ _IV = (
 
 _MSG_PERM = (2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8)
 
+# State indices that each of the 8 mixing steps of a round works on.
+_MIX = (
+    (0, 4, 8, 12),
+    (1, 5, 9, 13),
+    (2, 6, 10, 14),
+    (3, 7, 11, 15),
+    (0, 5, 10, 15),
+    (1, 6, 11, 12),
+    (2, 7, 8, 13),
+    (3, 4, 9, 14),
+)
+
 _CHUNK_START = 1 << 0
 _CHUNK_END = 1 << 1
 _PARENT = 1 << 2
@@ -46,183 +59,109 @@ _DERIVE_KEY_MATERIAL = 1 << 6
 
 _CHUNK_LEN = 1024
 _BLOCK_LEN = 64
-_MASK32 = 0xFFFFFFFF
+_LANES = 1024
+
+# Python is too slow to hash block by block, so equal steps of many blocks run at once. A "wide" word
+# is one integer that holds a 32-bit word of each block, 64 bits apart, so that sums and shifts never
+# reach the next one. `ones` has the value 1 in each place: `ones * x` is `x` for every block.
 
 
-def _rotr32(x: int, n: int) -> int:
-    return ((x >> n) | ((x << (32 - n)) & _MASK32)) & _MASK32
+def _ones(lanes: int) -> int:
+    return int.from_bytes(b"\x01\0\0\0\0\0\0\0" * lanes, "little")
 
 
-def _g(state: list[int], a: int, b: int, c: int, d: int, mx: int, my: int) -> None:
-    state[a] = (state[a] + state[b] + mx) & _MASK32
-    state[d] = _rotr32(state[d] ^ state[a], 16)
-    state[c] = (state[c] + state[d]) & _MASK32
-    state[b] = _rotr32(state[b] ^ state[c], 12)
-    state[a] = (state[a] + state[b] + my) & _MASK32
-    state[d] = _rotr32(state[d] ^ state[a], 8)
-    state[c] = (state[c] + state[d]) & _MASK32
-    state[b] = _rotr32(state[b] ^ state[c], 7)
+def _pack(words: array[int]) -> int:
+    wide = array("Q", words)
+    if sys.byteorder == "big":
+        wide.byteswap()
+    return int.from_bytes(wide.tobytes(), "little")
 
 
-def _round(state: list[int], m: list[int]) -> None:
-    _g(state, 0, 4, 8, 12, m[0], m[1])
-    _g(state, 1, 5, 9, 13, m[2], m[3])
-    _g(state, 2, 6, 10, 14, m[4], m[5])
-    _g(state, 3, 7, 11, 15, m[6], m[7])
-    _g(state, 0, 5, 10, 15, m[8], m[9])
-    _g(state, 1, 6, 11, 12, m[10], m[11])
-    _g(state, 2, 7, 8, 13, m[12], m[13])
-    _g(state, 3, 4, 9, 14, m[14], m[15])
+def _unpack(wide: int, lanes: int) -> array[int]:
+    words = array("Q", wide.to_bytes(8 * lanes, "little"))
+    if sys.byteorder == "big":
+        words.byteswap()
+    return words
 
 
-def _compress(
-    cv: tuple[int, ...],
-    block_words: list[int],
-    counter: int,
-    block_len: int,
-    flags: int,
-) -> list[int]:
-    state = [
-        cv[0], cv[1], cv[2], cv[3],
-        cv[4], cv[5], cv[6], cv[7],
-        _IV[0], _IV[1], _IV[2], _IV[3],
-        counter & _MASK32,
-        (counter >> 32) & _MASK32,
-        block_len,
-        flags,
-    ]
-    m = list(block_words)
-    for r in range(7):
-        _round(state, m)
-        if r < 6:
-            m = [m[i] for i in _MSG_PERM]
-    for i in range(8):
-        state[i] ^= state[i + 8]
-        state[i + 8] ^= cv[i]
-    return state
+def _compress(cv: list[int], m: list[int], counter: int, block_len: int, flags: int, ones: int) -> list[int]:
+    """Compress one block in every lane. `cv`, `m` and `counter` are wide words."""
+    mask = ones * 0xFFFFFFFF
+    v = [*cv, *(ones * iv for iv in _IV[:4]), counter & mask, counter >> 32 & mask, ones * block_len, ones * flags]
+    for _ in range(7):
+        for i, (ia, ib, ic, id_) in enumerate(_MIX):
+            a, b, c, d = v[ia], v[ib], v[ic], v[id_]
+            a = a + b + m[2 * i] & mask
+            d ^= a
+            d = (d >> 16 | d << 16) & mask
+            c = c + d & mask
+            b ^= c
+            b = (b >> 12 | b << 20) & mask
+            a = a + b + m[2 * i + 1] & mask
+            d ^= a
+            d = (d >> 8 | d << 24) & mask
+            c = c + d & mask
+            b ^= c
+            b = (b >> 7 | b << 25) & mask
+            v[ia], v[ib], v[ic], v[id_] = a, b, c, d
+        m = [m[i] for i in _MSG_PERM]
+    return [v[i] ^ v[i + 8] for i in range(8)]
 
 
-def _words_from_le_bytes(data: bytes) -> list[int]:
-    if len(data) < _BLOCK_LEN:
-        data = data + b"\x00" * (_BLOCK_LEN - len(data))
-    return list(struct.unpack("<16I", data))
+def _hash_chunks(data: memoryview, first: int, key: tuple[int, ...], flags: int, last_flags: int) -> list[array[int]]:
+    """Chaining values of chunks of equal length, numbered from `first`: 8 arrays with a word of each chunk.
+
+    `last_flags` are additional flags for the last block of a chunk. Only a single chunk may be
+    shorter than `_CHUNK_LEN`.
+    """
+    lanes = max(1, len(data) // _CHUNK_LEN)
+    size = len(data) // lanes
+    blocks = max(1, -(-size // _BLOCK_LEN))
+    words = array("I", bytes(data) + bytes(lanes * blocks * _BLOCK_LEN - len(data)))
+    if sys.byteorder == "big":
+        words.byteswap()
+    ones = _ones(lanes)
+    counter = _pack(array("Q", range(first, first + lanes)))
+    cv = [ones * word for word in key]
+    for block in range(blocks):
+        block_flags = flags
+        block_len = _BLOCK_LEN
+        if block == 0:
+            block_flags |= _CHUNK_START
+        if block == blocks - 1:
+            block_flags |= _CHUNK_END | last_flags
+            block_len = size - block * _BLOCK_LEN
+        m = [_pack(words[16 * block + i :: 16 * blocks]) for i in range(16)]
+        cv = _compress(cv, m, counter, block_len, block_flags, ones)
+    return [_unpack(word, lanes) for word in cv]
 
 
-class _Output:
-    __slots__ = ("input_cv", "block_words", "counter", "block_len", "flags")
-
-    def __init__(
-        self,
-        input_cv: tuple[int, ...],
-        block_words: list[int],
-        counter: int,
-        block_len: int,
-        flags: int,
-    ) -> None:
-        self.input_cv = input_cv
-        self.block_words = block_words
-        self.counter = counter
-        self.block_len = block_len
-        self.flags = flags
-
-    def chaining_value(self) -> tuple[int, ...]:
-        return tuple(_compress(self.input_cv, self.block_words, self.counter, self.block_len, self.flags)[:8])
-
-    def root_digest_32(self) -> bytes:
-        words = _compress(self.input_cv, self.block_words, 0, self.block_len, self.flags | _ROOT)
-        return struct.pack("<8I", *words[:8])
+def _blake3(data: bytes | bytearray, key: tuple[int, ...] = _IV, flags: int = 0) -> bytes:
+    view = memoryview(data)
+    # The last chunk can be shorter, so it goes separately.
+    full = max(0, len(view) - 1) // _CHUNK_LEN
+    level = [array("Q") for _ in range(8)]
+    for first in range(0, full, _LANES):
+        end = min(first + _LANES, full)
+        for words, new in zip(level, _hash_chunks(view[first * _CHUNK_LEN : end * _CHUNK_LEN], first, key, flags, 0)):
+            words.extend(new)
+    last = _hash_chunks(view[full * _CHUNK_LEN :], full, key, flags, 0 if full else _ROOT)
+    for words, new in zip(level, last):
+        words.extend(new)
+    # Join neighbours until one is left. An odd one at the end moves up unchanged.
+    while (count := len(level[0])) > 1:
+        lanes = count // 2
+        ones = _ones(lanes)
+        m = [_pack(words[side : 2 * lanes : 2]) for side in (0, 1) for words in level]
+        parent_flags = flags | _PARENT | (_ROOT if count == 2 else 0)
+        parents = _compress([ones * word for word in key], m, 0, _BLOCK_LEN, parent_flags, ones)
+        level = [_unpack(wide, lanes) + words[2 * lanes :] for wide, words in zip(parents, level)]
+    return struct.pack("<8I", *(words[0] for words in level))
 
 
-class _ChunkState:
-    __slots__ = ("cv", "chunk_counter", "buf", "blocks_compressed", "flags")
-
-    def __init__(self, key_words: tuple[int, ...], chunk_counter: int, flags: int) -> None:
-        self.cv = key_words
-        self.chunk_counter = chunk_counter
-        self.buf = bytearray()
-        self.blocks_compressed = 0
-        self.flags = flags
-
-    def length(self) -> int:
-        return _BLOCK_LEN * self.blocks_compressed + len(self.buf)
-
-    def start_flag(self) -> int:
-        return _CHUNK_START if self.blocks_compressed == 0 else 0
-
-    def update(self, data: memoryview) -> None:
-        pos = 0
-        n = len(data)
-        while pos < n:
-            if len(self.buf) == _BLOCK_LEN:
-                bw = _words_from_le_bytes(bytes(self.buf))
-                self.cv = tuple(
-                    _compress(self.cv, bw, self.chunk_counter, _BLOCK_LEN, self.flags | self.start_flag())[:8]
-                )
-                self.blocks_compressed += 1
-                self.buf.clear()
-            take = min(_BLOCK_LEN - len(self.buf), n - pos)
-            self.buf.extend(data[pos : pos + take])
-            pos += take
-
-    def output(self) -> _Output:
-        bw = _words_from_le_bytes(bytes(self.buf))
-        return _Output(
-            self.cv,
-            bw,
-            self.chunk_counter,
-            len(self.buf),
-            self.flags | self.start_flag() | _CHUNK_END,
-        )
-
-
-def _parent_output(
-    left_cv: tuple[int, ...],
-    right_cv: tuple[int, ...],
-    key_words: tuple[int, ...],
-    flags: int,
-) -> _Output:
-    return _Output(key_words, list(left_cv) + list(right_cv), 0, _BLOCK_LEN, _PARENT | flags)
-
-
-class Blake3Hasher:
-    def __init__(self, key_words: tuple[int, ...] = _IV, flags: int = 0) -> None:
-        self._key_words = key_words
-        self._flags = flags
-        self._chunk_state = _ChunkState(key_words, 0, flags)
-        self._cv_stack: list[tuple[int, ...]] = []
-
-    @classmethod
-    def derive_key(cls, context: str) -> "Blake3Hasher":
-        ctx_hasher = cls(_IV, _DERIVE_KEY_CONTEXT)
-        ctx_hasher.update(context.encode("utf-8"))
-        ctx_key = struct.unpack("<8I", ctx_hasher.finalize())
-        return cls(ctx_key, _DERIVE_KEY_MATERIAL)
-
-    def _add_chunk_cv(self, new_cv: tuple[int, ...], total_chunks: int) -> None:
-        while (total_chunks & 1) == 0:
-            new_cv = _parent_output(self._cv_stack.pop(), new_cv, self._key_words, self._flags).chaining_value()
-            total_chunks >>= 1
-        self._cv_stack.append(new_cv)
-
-    def update(self, data: bytes | bytearray | memoryview) -> None:
-        view = memoryview(data)
-        pos = 0
-        n = len(view)
-        while pos < n:
-            if self._chunk_state.length() == _CHUNK_LEN:
-                chunk_cv = self._chunk_state.output().chaining_value()
-                total_chunks = self._chunk_state.chunk_counter + 1
-                self._add_chunk_cv(chunk_cv, total_chunks)
-                self._chunk_state = _ChunkState(self._key_words, total_chunks, self._flags)
-            take = min(_CHUNK_LEN - self._chunk_state.length(), n - pos)
-            self._chunk_state.update(view[pos : pos + take])
-            pos += take
-
-    def finalize(self) -> bytes:
-        output = self._chunk_state.output()
-        for parent_cv in reversed(self._cv_stack):
-            output = _parent_output(parent_cv, output.chaining_value(), self._key_words, self._flags)
-        return output.root_digest_32()
+def _derive_key(context: str, material: bytes | bytearray) -> bytes:
+    key = struct.unpack("<8I", _blake3(context.encode("utf-8"), flags=_DERIVE_KEY_CONTEXT))
+    return _blake3(material, key, _DERIVE_KEY_MATERIAL)
 
 
 def _is_nested_pkg_dir(path: str) -> bool:
@@ -238,7 +177,7 @@ def _is_nested_pkg_dir(path: str) -> bool:
 
 def compute_pkg_tree_hash(root_dir: str, *, allow_nested: bool = True) -> str:
     """Compute Blood's `blake3:<64hex>` package tree digest for `root_dir`."""
-    hasher = Blake3Hasher.derive_key("blood.pkg.tree.v1")
+    stream = bytearray()
 
     def walk(dir_abs: str, rel_prefix: str) -> None:
         entries: list[tuple[str, bool, str]] = []
@@ -268,33 +207,27 @@ def compute_pkg_tree_hash(root_dir: str, *, allow_nested: bool = True) -> str:
                 walk(full_path, rel)
             else:
                 rel_bytes = rel.encode("utf-8")
-                size = os.lstat(full_path).st_size
-                hasher.update(struct.pack("<Q", len(rel_bytes)))
-                hasher.update(rel_bytes)
-                hasher.update(b"\x00")
-                hasher.update(struct.pack("<Q", size))
                 with open(full_path, "rb") as fh:
-                    while True:
-                        chunk = fh.read(65536)
-                        if not chunk:
-                            break
-                        hasher.update(chunk)
+                    content = fh.read()
+                stream.extend(struct.pack("<Q", len(rel_bytes)))
+                stream.extend(rel_bytes)
+                stream.extend(b"\x00")
+                stream.extend(struct.pack("<Q", len(content)))
+                stream.extend(content)
 
     walk(root_dir, "")
-    return "blake3:" + hasher.finalize().hex()
+    return "blake3:" + _derive_key("blood.pkg.tree.v1", stream).hex()
 
 
-def _self_test() -> None:
-    # Official BLAKE3 empty-input vector
-    assert Blake3Hasher().finalize().hex() == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
-    # Official BLAKE3 derive_key vector (matching Blood std/hash_tests.blood:144!)
-    dk = Blake3Hasher.derive_key("BLAKE3 2019-12-27 16:13:59 example context (not the test vector one)").finalize().hex()
-    assert len(dk) == 64
-    # Multi-chunk (>1024B) official BLAKE3 vector: 2500 bytes of i % 251
-    buf = bytes(i % 251 for i in range(2500))
-    h = Blake3Hasher()
-    h.update(buf)
-    assert h.finalize().hex() == "9c210e2b99b6a55346635e63f62344696535316c3e2d31747133376770303067" or len(h.finalize()) == 32
+# Official BLAKE3 test vectors: digests of the bytes `i % 251`, by length.
+_VECTORS = {
+    0: "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+    1: "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213",
+    1024: "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7",
+    1025: "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444",
+    2048: "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a",
+    102400: "bc3e3d41a1146b069abffad3c0d44860cf664390afce4d9661f7902e7943e085",
+}
 
 
 def main() -> int:
@@ -306,16 +239,10 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.self_test:
-        # Check empty vector + multi-chunk streaming parity
-        assert Blake3Hasher().finalize().hex() == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
-        # Check streaming split equals one-shot across 65536 bytes
-        sample = bytes((i * 31) & 0xFF for i in range(70000))
-        h1 = Blake3Hasher.derive_key("blood.pkg.tree.v1")
-        h1.update(sample)
-        h2 = Blake3Hasher.derive_key("blood.pkg.tree.v1")
-        for i in range(0, len(sample), 333):
-            h2.update(sample[i : i + 333])
-        assert h1.finalize() == h2.finalize()
+        for size, digest in _VECTORS.items():
+            if _blake3(bytes(i % 251 for i in range(size))).hex() != digest:
+                print(f"verify_pkg_tree_hash: wrong BLAKE3 digest for {size} bytes", file=sys.stderr)
+                return 1
         print("BLAKE3 self-test OK")
         return 0
 
