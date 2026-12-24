@@ -13,6 +13,8 @@ DEFAULT_OFFICIAL_REPO = "anomalyco/blood"
 
 # Known official Blood source tarball SHA-256 digests (`refs/tags/v<ver>.tar.gz`).
 KNOWN_SOURCE_SHA256 = {
+    "0.0.22": "ea5e116076cce0174282de8d9c7b2ba24ef6f4e2511085ef8c5291ae9c4f0fcb",
+    "0.0.21": "2cacf1e623235352eae8961b144e359e2839106c75a905e5bcf6b4227dfcd4ee",
     "0.0.20": "ee48197252905f41114dc404829003abcb0844068f9421e1e322a24b44e2b949",
 }
 
@@ -26,7 +28,7 @@ Example:
 blood_packages = use_extension("@rules_blood//blood:packages.bzl", "blood_packages")
 blood_packages.official(
     name = "blood_packages",
-    version = "0.0.20",
+    version = "0.0.22",
     packages = ["csv", "toml"],
 )
 use_repo(blood_packages, "blood_packages")
@@ -40,7 +42,7 @@ _official_tag = tag_class(
             default = "blood_packages",
         ),
         "version": attr.string(
-            doc = "Blood release version (e.g. `0.0.20`, without leading `v`).",
+            doc = "Blood release version (e.g. `0.0.22`, without leading `v`).",
             mandatory = True,
         ),
         "packages": attr.string_list(

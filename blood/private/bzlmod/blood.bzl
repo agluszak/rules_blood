@@ -29,7 +29,7 @@ _toolchain_tag = tag_class(
             default = "",
         ),
         "version": attr.string(
-            doc = "Blood compiler version (e.g. `0.0.20`, without a leading `v`).",
+            doc = "Blood compiler version (e.g. `0.0.22`, without a leading `v`).",
             mandatory = True,
         ),
         "default": attr.bool(
@@ -178,7 +178,7 @@ def parse_blood_sha256sums(content, *, version, base_url):
     Args:
         content: str, contents of `SHA256SUMS.txt`.
         version: str, Blood semantic version `X.Y.Z`.
-        base_url: str, release download base URL (e.g. `https://github.com/anomalyco/blood/releases/download/v0.0.20`).
+        base_url: str, release download base URL (e.g. `https://github.com/anomalyco/blood/releases/download/v0.0.22`).
 
     Returns:
         (err, dict[platform, struct(url, sha256)])

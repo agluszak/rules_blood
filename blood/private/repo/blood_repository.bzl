@@ -20,7 +20,7 @@ ATTRS = {
         default = "",
     ),
     "version": attr.string(
-        doc = "Blood compiler version (e.g. `0.0.20`).",
+        doc = "Blood compiler version (e.g. `0.0.22`).",
         mandatory = True,
     ),
     "platform": attr.string(

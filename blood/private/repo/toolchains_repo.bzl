@@ -45,7 +45,7 @@ def _toolchains_repo_impl(repository_ctx):
 load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
 
 # Select the active Blood toolchain version, e.g.:
-#   bazel build --@blood_toolchains//:version=0.0.20 //...
+#   bazel build --@blood_toolchains//:version=0.0.22 //...
 string_flag(
     name = "version",
     values = {versions},

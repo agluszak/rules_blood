@@ -20,7 +20,7 @@ register_toolchains(
     "@blood_toolchains//:all",
 )
 
-# Dev-only toolchain registrations for testing multiple versions in this repo.
+# Dev-only toolchain registration for testing this repo.
 blood_dev = use_extension(
     "//blood:extensions.bzl",
     "blood",
@@ -28,10 +28,7 @@ blood_dev = use_extension(
 )
 blood_dev.toolchain(
     default = True,
-    version = "0.0.20",
-)
-blood_dev.toolchain(
-    version = "0.0.19",
+    version = "0.0.22",
 )
 
 blood_packages_dev = use_extension(
@@ -46,13 +43,13 @@ blood_packages_dev.official(
         "pty",
         "toml",
     ],
-    version = "0.0.20",
+    version = "0.0.22",
 )
 blood_packages_dev.from_lock(
     name = "blood_locked_test_deps",
     lock = "//tests/official_pkg:package.lock",
     sha256s = {
-        "https://github.com/anomalyco/blood.git@refs/tags/v0.0.20": "ee48197252905f41114dc404829003abcb0844068f9421e1e322a24b44e2b949",
+        "https://github.com/anomalyco/blood.git@refs/tags/v0.0.22": "ea5e116076cce0174282de8d9c7b2ba24ef6f4e2511085ef8c5291ae9c4f0fcb",
     },
 )
 use_repo(blood_packages_dev, "blood_locked_test_deps", "blood_packages")

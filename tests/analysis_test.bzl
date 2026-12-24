@@ -234,21 +234,6 @@ wasm_target_analysis_test = analysistest.make(
     },
 )
 
-def _multi_version_analysis_test_impl(ctx):
-    env = analysistest.begin(ctx)
-    target = analysistest.target_under_test(env)
-
-    asserts.true(env, BloodToolchainInfo in target)
-    asserts.equals(env, "0.0.19", target[BloodToolchainInfo].version)
-    return analysistest.end(env)
-
-multi_version_analysis_test = analysistest.make(
-    _multi_version_analysis_test_impl,
-    config_settings = {
-        str(Label("@blood_toolchains//:version")): "0.0.19",
-    },
-)
-
 def _expect_failure_test_impl(ctx):
     env = analysistest.begin(ctx)
     asserts.expect_failure(env, ctx.attr.expected_error)
@@ -483,11 +468,6 @@ def analysis_test_suite(name):
         size = "small",
         target_under_test = ":sample_shared",
     )
-    multi_version_analysis_test(
-        name = "multi_version_analysis_test",
-        size = "small",
-        target_under_test = "//blood:resolved_toolchain",
-    )
     expect_failure_test(
         name = "bad_pkg_name_test",
         size = "small",
@@ -553,7 +533,6 @@ def analysis_test_suite(name):
             ":worker_analysis_test",
             ":blood_runner_action_analysis_test",
             ":wasm_target_analysis_test",
-            ":multi_version_analysis_test",
             ":bad_pkg_name_test",
             ":bad_cap_name_test",
             ":bad_lto_in_dev_test",

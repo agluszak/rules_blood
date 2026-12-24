@@ -4,10 +4,10 @@ Lock {
         LockedDep {
             name: "csv"
             url: "https://github.com/anomalyco/blood.git"
-            version: "0.0.20"
-            rev: "refs/tags/v0.0.20"
+            version: "0.0.22"
+            rev: "refs/tags/v0.0.22"
             commit: ""
-            hash: "blake3:0ac8ef89790701cb4db8aa0bfdb1261ddef45bae869463f17f31914fa5866203"
+            hash: "blake3:55d4510318efeb8abf7ea1fba95a827e9fa093de31e53256f9345c092cb3a2d8"
             path: "pkg/csv"
             deps: []
             caps: []

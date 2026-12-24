@@ -218,7 +218,7 @@ blood_toolchain = rule(
             allow_files = True,
         ),
         "version": attr.string(
-            doc = "Expected Blood compiler version (e.g. `0.0.20`).",
+            doc = "Expected Blood compiler version (e.g. `0.0.22`).",
             mandatory = True,
         ),
         "cc": attr.string(
@@ -252,7 +252,7 @@ blood_path_toolchain = rule(
             mandatory = True,
         ),
         "version": attr.string(
-            doc = "Expected Blood compiler version (e.g. `0.0.20`).",
+            doc = "Expected Blood compiler version (e.g. `0.0.22`).",
             mandatory = True,
         ),
         "cc": attr.string(

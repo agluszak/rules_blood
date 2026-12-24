@@ -136,7 +136,7 @@ Resolved Blood compiler toolchain for the execution platform.
 | <a id="BloodToolchainInfo-blood_dev_exe"></a>blood_dev_exe |  File \| None: Optional `blood-dev` executable bundled in the SDK.    |
 | <a id="BloodToolchainInfo-std_store_dir"></a>std_store_dir |  str: Path to the precompiled `std-store` directory (either execroot-relative or absolute).    |
 | <a id="BloodToolchainInfo-std_store_files"></a>std_store_files |  depset[File]: All files belonging to the precompiled `std-store`.    |
-| <a id="BloodToolchainInfo-version"></a>version |  str: Expected Blood compiler semantic version (e.g. `0.0.20`).    |
+| <a id="BloodToolchainInfo-version"></a>version |  str: Expected Blood compiler semantic version (e.g. `0.0.22`).    |
 | <a id="BloodToolchainInfo-cc"></a>cc |  str: Optional default Clang executable path configured on this toolchain (`BLOOD_CC`).    |
 | <a id="BloodToolchainInfo-wasm_ld"></a>wasm_ld |  str: Optional default `wasm-ld` executable path configured on this toolchain (`BLOOD_WASM_LD`).    |
 | <a id="BloodToolchainInfo-validation"></a>validation |  File: Version validation marker artifact.    |

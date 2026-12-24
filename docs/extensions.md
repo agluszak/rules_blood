@@ -47,7 +47,7 @@ Request a Blood compiler version for toolchain registration.
 | <a id="blood.toolchain-extra_exec_compatible_with"></a>extra_exec_compatible_with |  Additional execution platform constraints for this toolchain.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
 | <a id="blood.toolchain-extra_target_compatible_with"></a>extra_target_compatible_with |  Additional target platform constraints for this toolchain.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
 | <a id="blood.toolchain-extra_target_settings"></a>extra_target_settings |  Additional target settings for this toolchain.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
-| <a id="blood.toolchain-version"></a>version |  Blood compiler version (e.g. `0.0.20`, without a leading `v`).   | String | required |  |
+| <a id="blood.toolchain-version"></a>version |  Blood compiler version (e.g. `0.0.22`, without a leading `v`).   | String | required |  |
 
 <a id="blood.index"></a>
 

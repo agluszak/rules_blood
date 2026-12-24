@@ -21,7 +21,7 @@ Example:
 blood_packages = use_extension("@rules_blood//blood:packages.bzl", "blood_packages")
 blood_packages.official(
     name = "blood_packages",
-    version = "0.0.20",
+    version = "0.0.22",
     packages = ["csv", "toml"],
 )
 use_repo(blood_packages, "blood_packages")
@@ -44,7 +44,7 @@ Expose official first-party Blood packages (`pkg/*`) from a Blood release archiv
 | <a id="blood_packages.official-packages"></a>packages |  Optional subset of official package names to expose (with transitive deps). Empty exposes all packages under `pkg/`.   | List of strings | optional |  `[]`  |
 | <a id="blood_packages.official-repo"></a>repo |  GitHub `owner/repo` slug hosting the Blood release tags.   | String | optional |  `"anomalyco/blood"`  |
 | <a id="blood_packages.official-sha256"></a>sha256 |  Optional SHA-256 checksum for the Blood source archive (defaults to built-in digest when known).   | String | optional |  `""`  |
-| <a id="blood_packages.official-version"></a>version |  Blood release version (e.g. `0.0.20`, without leading `v`).   | String | required |  |
+| <a id="blood_packages.official-version"></a>version |  Blood release version (e.g. `0.0.22`, without leading `v`).   | String | required |  |
 
 <a id="blood_packages.from_lock"></a>
 

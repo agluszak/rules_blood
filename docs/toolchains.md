@@ -25,7 +25,7 @@ Useful when pointing Bazel at a locally built or pre-installed Blood compiler.
 | <a id="blood_path_toolchain-blood_exe_path"></a>blood_exe_path |  Absolute path to an existing `blood` compiler executable on the execution machine.   | String | required |  |
 | <a id="blood_path_toolchain-cc"></a>cc |  Optional default Clang path passed via `BLOOD_CC`.   | String | optional |  `""`  |
 | <a id="blood_path_toolchain-std_store_path"></a>std_store_path |  Absolute path to the matching `std-store` directory on the execution machine.   | String | required |  |
-| <a id="blood_path_toolchain-version"></a>version |  Expected Blood compiler version (e.g. `0.0.20`).   | String | required |  |
+| <a id="blood_path_toolchain-version"></a>version |  Expected Blood compiler version (e.g. `0.0.22`).   | String | required |  |
 | <a id="blood_path_toolchain-wasm_ld"></a>wasm_ld |  Optional default `wasm-ld` path passed via `BLOOD_WASM_LD`.   | String | optional |  `""`  |
 
 
@@ -92,7 +92,7 @@ instantiating this rule directly.
 | <a id="blood_toolchain-cc"></a>cc |  Optional default Clang path passed via `BLOOD_CC`.   | String | optional |  `""`  |
 | <a id="blood_toolchain-std_store_files"></a>std_store_files |  All files belonging to the Blood SDK's precompiled `std-store` directory.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | required |  |
 | <a id="blood_toolchain-std_store_sysroot"></a>std_store_sysroot |  The `std-store/sysroot.k2` file inside the Blood SDK.   | <a href="https://bazel.build/concepts/labels">Label</a> | required |  |
-| <a id="blood_toolchain-version"></a>version |  Expected Blood compiler version (e.g. `0.0.20`).   | String | required |  |
+| <a id="blood_toolchain-version"></a>version |  Expected Blood compiler version (e.g. `0.0.22`).   | String | required |  |
 | <a id="blood_toolchain-wasm_ld"></a>wasm_ld |  Optional default `wasm-ld` path passed via `BLOOD_WASM_LD`.   | String | optional |  `""`  |
 
 

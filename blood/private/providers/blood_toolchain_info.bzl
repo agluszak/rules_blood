@@ -8,7 +8,7 @@ BloodToolchainInfo = provider(
         "blood_dev_exe": "File | None: Optional `blood-dev` executable bundled in the SDK.",
         "std_store_dir": "str: Path to the precompiled `std-store` directory (either execroot-relative or absolute).",
         "std_store_files": "depset[File]: All files belonging to the precompiled `std-store`.",
-        "version": "str: Expected Blood compiler semantic version (e.g. `0.0.20`).",
+        "version": "str: Expected Blood compiler semantic version (e.g. `0.0.22`).",
         "cc": "str: Optional default Clang executable path configured on this toolchain (`BLOOD_CC`).",
         "wasm_ld": "str: Optional default `wasm-ld` executable path configured on this toolchain (`BLOOD_WASM_LD`).",
         "validation": "File: Version validation marker artifact.",

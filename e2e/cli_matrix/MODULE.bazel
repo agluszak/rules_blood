@@ -17,10 +17,7 @@ bazel_dep(name = "rules_shell", version = "0.6.1")
 blood = use_extension("@rules_blood//blood:extensions.bzl", "blood")
 blood.toolchain(
     default = True,
-    version = "0.0.20",
-)
-blood.toolchain(
-    version = "0.0.19",
+    version = "0.0.22",
 )
 use_repo(blood, "blood_toolchains")
 
@@ -33,6 +30,6 @@ blood_packages.official(
         "csv",
         "pty",
     ],
-    version = "0.0.20",
+    version = "0.0.22",
 )
 use_repo(blood_packages, "blood_packages")

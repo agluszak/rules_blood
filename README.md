@@ -69,7 +69,7 @@ git_override(
 
 blood = use_extension("@rules_blood//blood:extensions.bzl", "blood")
 blood.toolchain(
-    version = "0.0.20",
+    version = "0.0.22",
     default = True,
 )
 use_repo(blood, "blood_toolchains")  # optional: needed to reference @blood_toolchains//:version
@@ -122,7 +122,7 @@ Import first-party packages from the Blood repository or an existing `package.lo
 blood_packages = use_extension("@rules_blood//blood:packages.bzl", "blood_packages")
 blood_packages.official(
     name = "blood_packages",
-    version = "0.0.20",
+    version = "0.0.22",
     packages = ["csv", "pty", "toml"],
 )
 # Or import a Blood package.lock file directly (supports GitHub archives + non-GitHub git repos):
@@ -305,5 +305,5 @@ bazelisk run //docs:update
 bazelisk run //tools:buildifier.fix
 
 # Refresh blood/private/versions.json for a new Blood release
-python3 tools/update_versions.py --version 0.0.21 --with-source-sha256
+python3 tools/update_versions.py --version 0.0.23 --with-source-sha256
 ```

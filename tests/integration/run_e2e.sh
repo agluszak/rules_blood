@@ -171,9 +171,9 @@ case "$SUITE" in
     printf '%s\n' "$bench_out" | grep -q '"ok":true'
     printf '%s\n' "$bench_out" | grep -q 'cli_demo.bench_square'
 
-    v19_out="$(run_main run "${COMMON_FLAGS[@]}" --@blood_toolchains//:version=0.0.19 //:demo)"
-    echo "$v19_out"
-    printf '%s\n' "$v19_out" | grep -q 'SQUARE=36'
+    pinned_out="$(run_main run "${COMMON_FLAGS[@]}" --@blood_toolchains//:version=0.0.22 //:demo)"
+    echo "$pinned_out"
+    printf '%s\n' "$pinned_out" | grep -q 'SQUARE=36'
 
     run_main build "${COMMON_FLAGS[@]}" --@rules_blood//blood/settings:runner=blood //:demo
 
@@ -229,7 +229,7 @@ local_path_override(
 )
 
 blood = use_extension("@rules_blood//blood:extensions.bzl", "blood")
-blood.toolchain(default = True, version = "0.0.20")
+blood.toolchain(default = True, version = "0.0.22")
 use_repo(blood, "blood_toolchains")
 register_toolchains("@blood_toolchains//:all")
 
