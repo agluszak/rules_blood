@@ -29,7 +29,7 @@ jobs:
           echo "RULES_BLOOD_REPO_CACHE=$HOME/.cache/bazel-repo" >> "$GITHUB_ENV"
 
       - name: Restore Bazel caches
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cache/bazel-disk
@@ -63,7 +63,7 @@ jobs:
           echo "RULES_BLOOD_REPO_CACHE=$HOME/.cache/bazel-repo" >> "$GITHUB_ENV"
 
       - name: Restore Bazel caches
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cache/bazel-disk
@@ -165,7 +165,7 @@ jobs:
           echo "RULES_BLOOD_REPO_CACHE=$HOME/.cache/bazel-repo" >> "$GITHUB_ENV"
 
       - name: Restore Bazel caches
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cache/bazel-disk
