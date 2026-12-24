@@ -61,3 +61,54 @@ test "extracts multiple JSON WorkRequests including braces inside strings and ca
     assert cresp.contains("\"requestId\":8")
     assert cresp.contains("\"wasCancelled\":true")
 }
+
+priv fn make_root(base: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = std.path.join(base, name)
+    std.sys.Fs.make_dir_all(std.path.join(root, "lane_0/home"))?
+    root
+}
+
+priv fn check_sweep(base: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let own = make_root(base, ".rules_blood_worker_own")?
+    let live = make_root(base, ".rules_blood_worker_live")?
+    let dead = make_root(base, ".rules_blood_worker_dead")?
+    let young = make_root(base, ".rules_blood_worker_young")?
+    let unowned = make_root(base, ".rules_blood_worker_unowned")?
+    let other = make_root(base, "other_tool")?
+
+    let now_ns = std.sys.Clock.wall().ns
+    let old = std.sys.FileTime.At { value: std.time.Timestamp { ns: now_ns - 3_600_000_000_000 } }
+    for root in [live.clone(), dead.clone(), young.clone(), other.clone()] {
+        std.sys.Fs.close_quiet(lock_root(root)?)
+    }
+    for root in [live.clone(), dead.clone(), other.clone()] {
+        std.sys.Fs.set_times(std.path.join(root, OWNER_LOCK), old, old)?
+    }
+
+    let live_lock = lock_root(live)?
+    let while_live = sweep_abandoned_roots(own, now_ns)
+    let live_found: Option<bool> = try std.sys.Fs.exists(live)
+    let live_kept = live_found ?? false
+    std.sys.Fs.close_quiet(move live_lock)
+    if while_live != 1u64 || !live_kept { return "swept $while_live roots while one was locked" }
+    if std.sys.Fs.exists(dead)? { return "kept the abandoned root" }
+
+    // Once the owner exits its lock is free, so the next sweep reclaims the root.
+    let after_exit = sweep_abandoned_roots(own, now_ns)
+    if after_exit != 1u64 || std.sys.Fs.exists(live)? { return "kept a root after its owner exited" }
+    for root in [own, young, unowned, other] {
+        if !std.sys.Fs.exists(root)? { return "removed $root" }
+    }
+    ""
+}
+
+test "sweeps only roots whose owner is gone" {
+    provide { std.sys.Host } {
+        let base = std.r#test.TempDir.new()?
+        let result = try { check_sweep(base.path())? } catch {
+            std.sys.IoError { kind, .. } => kind.message()
+        }
+        std.r#test.TempDir.close(move base)?
+        assert result == ""
+    }
+}
