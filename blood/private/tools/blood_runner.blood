@@ -137,7 +137,7 @@ priv fn stage_manifest_runfiles(rf: bazel.runfiles.Runfiles, manifest_abs: str, 
         let copy_err = try {
             ensure_parent_dir(dst_abs)?
             let bytes = std.sys.Fs.read(src_abs)?
-            std.sys.Fs.write(dst_abs, bytes)?
+            std.sys.Fs.write_atomic(dst_abs, bytes)?
             ""
         } catch {
             std.sys.IoError { kind, .. } => "failed staging '$dst_rel' from '$src_abs': ${kind.message()}"
@@ -410,7 +410,7 @@ priv fn execute_runner(config_path: str, extra_cli: Vec<str>) -> u8 needs { std.
     let shard_status = std.sys.Env.var("TEST_SHARD_STATUS_FILE") ?? ""
     if !shard_status.is_empty() {
         let touched = try {
-            std.sys.write_text(shard_status, "")?
+            std.sys.Fs.write_atomic(shard_status, "")?
             true
         } catch {
             std.sys.IoError { kind, .. } => {
@@ -450,7 +450,7 @@ priv fn execute_runner(config_path: str, extra_cli: Vec<str>) -> u8 needs { std.
             if !xml_out.is_empty() {
                 let empty_xml = rules_blood.junit.format_empty_junit_xml(cfg.suite_name)
                 let wrote = try {
-                    std.sys.write_text(xml_out, empty_xml)?
+                    std.sys.Fs.write_atomic(xml_out, empty_xml)?
                     true
                 } catch {
                     std.sys.IoError { kind, .. } => {
@@ -493,7 +493,7 @@ priv fn execute_runner(config_path: str, extra_cli: Vec<str>) -> u8 needs { std.
         let formatted = rules_blood.junit.format_blood_test_json(run_res.1, cfg.suite_name, run_res.2)
         write_stdout_best_effort(formatted.summary)
         try {
-            std.sys.write_text(xml_out, formatted.xml)?
+            std.sys.Fs.write_atomic(xml_out, formatted.xml)?
         } catch {
             std.sys.IoError { kind, .. } => {
                 std.sys.Stdio.eprintln("rules_blood runner: failed to write JUnit XML '$xml_out': ${kind.message()}")
