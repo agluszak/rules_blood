@@ -11,12 +11,16 @@ cc_library(
 )
 
 # Release + ThinLTO binary built purely via @llvm's hermetic Clang + ld.lld!
+# On macOS Blood always links with Apple's ld, which cannot read bitcode from a newer Clang.
 blood_binary(
     name = "lto_app",
     srcs = ["lto_app.blood"],
     c_srcs = ["helper.c"],
     ffi_symbols = ["c_add_bonus"],
-    lto = "thin",
+    lto = select({
+        "@platforms//os:macos": "off",
+        "//conditions:default": "thin",
+    }),
     mode = "release",
     deps = [":helper_cfg"],
 )

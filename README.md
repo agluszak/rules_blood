@@ -238,6 +238,8 @@ bazelisk build --platforms=@rules_blood//blood/platforms:linux_arm64_musl //my_p
 
 When paired with a hermetic Clang/LLVM `cc_toolchain` (such as `@llvm` from BCR — see `e2e/llvm_toolchain/`), `rules_blood` automatically picks up `clang` together with its sibling `ld.lld` and `wasm-ld` binaries and isolates linker discovery so ThinLTO and WebAssembly links stay version-matched without host linker interference.
 
+macOS targets are the exception for LTO: Blood always links them with Apple's `ld`, which cannot read bitcode from a Clang newer than Xcode's. Use `lto = "off"` there when pairing with a newer Clang.
+
 ## Windows (experimental)
 
 Windows x86_64 hosts are supported from Blood 0.0.21, whose own Windows port is experimental. Actions need no Bash or other POSIX shell. You need:
