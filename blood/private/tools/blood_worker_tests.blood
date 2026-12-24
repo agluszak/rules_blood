@@ -31,7 +31,6 @@ priv fn make_root(base: str, name: str) -> str needs { std.sys.Fs } fails { std.
 }
 
 priv fn check_sweep(base: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
-    let own = make_root(base, ".rules_blood_worker_own")?
     let live = make_root(base, ".rules_blood_worker_live")?
     let dead = make_root(base, ".rules_blood_worker_dead")?
     let young = make_root(base, ".rules_blood_worker_young")?
@@ -48,7 +47,7 @@ priv fn check_sweep(base: str) -> str needs { std.sys.Fs, std.sys.Clock } fails 
     }
 
     let live_lock = lock_root(live)?
-    let while_live = sweep_abandoned_roots(own, now_ns)
+    let while_live = sweep(base, ".$ROOT_PREFIX", now_ns, STALE_AFTER_NS)
     let live_found: Option<bool> = try std.sys.Fs.exists(live)
     let live_kept = live_found ?? false
     std.sys.Fs.close_quiet(move live_lock)
@@ -56,9 +55,9 @@ priv fn check_sweep(base: str) -> str needs { std.sys.Fs, std.sys.Clock } fails 
     if std.sys.Fs.exists(dead)? { return "kept the abandoned root" }
 
     // Once the owner exits its lock is free, so the next sweep reclaims the root.
-    let after_exit = sweep_abandoned_roots(own, now_ns)
+    let after_exit = sweep(base, ".$ROOT_PREFIX", now_ns, STALE_AFTER_NS)
     if after_exit != 1u64 || std.sys.Fs.exists(live)? { return "kept a root after its owner exited" }
-    for root in [own, young, unowned, other] {
+    for root in [young, unowned, other] {
         if !std.sys.Fs.exists(root)? { return "removed $root" }
     }
     ""
@@ -107,4 +106,9 @@ test "a removal that fails partway keeps the owner file" {
         std.r#test.TempDir.close(move base)?
         assert result == ""
     }
+}
+
+test "the caches are next to the execroot, but not in a sandbox" {
+    assert shared_root("/base/execroot/_main") == .Some("/base/rules_blood_worker")
+    assert shared_root("/base/bazel-workers/BloodCheck-worker-1-_main/_main") is .None
 }

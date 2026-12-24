@@ -1,9 +1,11 @@
 /// Runs the build, check and lint actions of the Blood rules, once or as a Bazel persistent worker
-/// (`bazel.worker` speaks the protocol). All lanes share a warm `$HOME`, and every target keeps its own `--db`.
+/// (`bazel.worker` speaks the protocol). All actions share a warm `$HOME`, and every target keeps its own `--db`.
 ///
-/// Bazel never lets a worker return from `main`: it sends `SIGTERM` when it retires one, handled by
-/// removing the temp root, and `SIGKILL` on server shutdown, after which the next worker to start
-/// reclaims the root.
+/// Bazel kills its workers often, such as after an error in another file. So the caches outlive them,
+/// in a directory of Bazel's output base that all its workers share.
+///
+/// Without one, as in a sandbox, the caches are in a temp root. A worker that gets `SIGTERM` removes
+/// it. After `SIGKILL`, the next worker to start does.
 namespace rules_blood.worker
 
 pub struct WorkerActionArgs {
@@ -74,10 +76,12 @@ pub fn parse_action_args(args: Vec<str>) -> Result<WorkerActionArgs, str> {
 pub const ROOT_PREFIX: str = "rules_blood_worker_"
 /// Actions that one worker runs at the same time.
 priv const LANES: u64 = 4
-/// File inside each root that its owner keeps locked for as long as it runs.
+/// File inside each root or slot that its owner keeps locked for as long as it uses it.
 pub const OWNER_LOCK: str = "owner.lock"
 /// Unlocked roots younger than this may belong to a worker that is still starting.
-priv const STALE_AFTER_NS: i64 = 60_000_000_000
+pub const STALE_AFTER_NS: i64 = 60_000_000_000
+/// How long the caches of a target stay without being used: three days.
+pub const UNUSED_AFTER_NS: i64 = 259_200_000_000_000
 
 /// Create and lock `root`'s owner file. Closing the returned descriptor, or exiting, unlocks it.
 pub fn lock_root(root: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -99,13 +103,13 @@ priv fn lock_file(path: str, how: std.os.FlockMode) -> std.os.Fd needs { std.sys
     fd
 }
 
-priv fn is_abandoned(root: str, now_ns: i64) -> bool needs { std.sys.Fs } {
+priv fn is_abandoned(root: str, now_ns: i64, after_ns: i64) -> bool needs { std.sys.Fs } {
     try {
         let fd = std.sys.Fs.open(std.path.join(root, OWNER_LOCK), .ReadWriteNoFollow)?
         let free = try {
             let st = std.sys.Fs.stat_fd(fd)?
             std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
-            now_ns - st.modified.ns > STALE_AFTER_NS
+            now_ns - st.modified.ns > after_ns
         } catch {
             std.sys.IoError { .. } => false
         }
@@ -129,22 +133,45 @@ pub fn remove_root_tree(root: str) -> bool needs { std.sys.Fs } {
     gone is .Some(_)
 }
 
-/// Remove worker roots next to `own_root` whose owner died without cleaning up. Roots without
-/// an owner file are left alone. Returns how many were removed.
-pub fn sweep_abandoned_roots(own_root: str, now_ns: i64) -> u64 needs { std.sys.Fs } {
+/// Remove the directories in `base` that start with `prefix` and that nobody has used for `after_ns`.
+/// Those without an owner file are left alone. Returns how many were removed.
+pub fn sweep(base: str, prefix: str, now_ns: i64, after_ns: i64) -> u64 needs { std.sys.Fs } {
     let removed: u64 = 0
-    let base_opt: Option<str> = try std.path.parent(own_root)
-    let .Some(base) = base_opt else { return 0 }
     let entries_opt: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(base)
-    let .Some(entries) = entries_opt else { return 0 }
-    for entry in entries {
-        if !entry.name.starts_with(".$ROOT_PREFIX") { continue }
+    for entry in entries_opt ?? [] {
+        if !entry.name.starts_with(prefix) { continue }
         let root = std.path.join(base, entry.name)
-        if root != own_root && is_abandoned(root, now_ns) {
+        if is_abandoned(root, now_ns, after_ns) {
             if remove_root_tree(root) { removed += 1 }
         }
     }
     removed
+}
+
+/// Where the workers of the output base that holds `execroot` keep their caches. `.None` in a sandbox.
+pub fn shared_root(execroot: str) -> Option<str> {
+    let dir: Option<str> = try std.path.parent(execroot)
+    let .Some(execroots) = dir else { return .None }
+    let name: Option<str> = try std.path.file_name(execroots)
+    if name != .Some("execroot") { return .None }
+    let base: Option<str> = try std.path.parent(execroots)
+    match base { .Some(path) => .Some(std.path.join(path, "rules_blood_worker")), .None => .None }
+}
+
+/// Lock the owner file of `dir`, after creating both if necessary, and mark the directory as used.
+priv fn use_dir(dir: str, how: std.os.FlockMode) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let path = std.path.join(dir, OWNER_LOCK)
+    let fd = lock_file(path, how)?
+    let touched: Option<()> = try std.sys.Fs.set_times(path, .Now, .Now)
+    let _ = touched
+    fd
+}
+
+/// Tells Blood binaries apart, because their caches need not be compatible.
+priv fn binary_id(path: str) -> str needs { std.sys.Fs } {
+    let st: Option<std.sys.Stat> = try std.sys.Fs.stat(path)
+    match st { .Some(found) => "${found.len}_${found.modified.ns}", .None => "unknown" }
 }
 
 /// Remove `root`, retrying because a compiler child that is still exiting can add files.
@@ -304,27 +331,29 @@ priv fn exit_code(exit: std.sys.Exit) -> i32 {
     }
 }
 
-priv fn execute_action(execroot: str, worker_root: str, lane: u64, path_env: str, host_env: Vec<(str, str)>, raw_args: Vec<str>) -> bazel.worker.Response needs { std.sys.Fs, std.sys.Process } {
+priv fn execute_action(execroot: str, worker_root: str, path_env: str, host_env: Vec<(str, str)>, raw_args: Vec<str>) -> bazel.worker.Response needs { std.sys.Fs, std.sys.Process } {
     let parsed = match parse_action_args(raw_args) {
         .Ok(p) => p
         .Err(msg) => return bazel.worker.Response { exit_code: 2, output: "rules_blood worker: $msg\n" }
     }
 
-    let slot_key = sanitize_key(parsed.worker_key)
-    // Blood locks its own caches, so the lanes can share the compiled standard library in them.
-    let home_dir = std.path.join(worker_root, "home")
-    let xdg_cache = std.path.join(worker_root, "xdg_cache")
-    let xdg_state = std.path.join(worker_root, "xdg_state")
-    let lane_root = std.path.join(worker_root, "lane_$lane")
-    let tmp_dir = std.path.join(lane_root, "tmp")
-    let slot_dir = std.path.join(std.path.join(worker_root, "slots"), slot_key)
+    let blood_abs = abs_path(execroot, parsed.blood)
+    let blood_id = binary_id(blood_abs)
+    let slots = std.path.join(worker_root, "slots")
+    // Blood locks its own caches, so all actions can share the compiled standard library in them.
+    let shared_dir = std.path.join(slots, "shared_$blood_id")
+    let home_dir = std.path.join(shared_dir, "home")
+    let xdg_cache = std.path.join(shared_dir, "xdg_cache")
+    let xdg_state = std.path.join(shared_dir, "xdg_state")
+    let slot_dir = std.path.join(slots, "${sanitize_key(parsed.worker_key)}_$blood_id")
+    let tmp_dir = std.path.join(slot_dir, "tmp")
     let ws_dir = std.path.join(slot_dir, "ws")
     let db_dir = std.path.join(slot_dir, "db")
 
     // Two configurations of one target use the same slot, so let one finish before the other starts.
     let slot_lock = try {
-        std.sys.Fs.make_dir_all(slot_dir)?
-        lock_file(std.path.join(slot_dir, "lock"), .Exclusive)?
+        std.sys.Fs.close_quiet(use_dir(shared_dir, .Shared)?)
+        use_dir(slot_dir, .Exclusive)?
     } catch {
         std.sys.IoError { kind, .. } => return bazel.worker.Response { exit_code: 1, output: "rules_blood worker: cannot lock $slot_dir: ${kind.message()}\n" }
     }
@@ -363,7 +392,6 @@ priv fn execute_action(execroot: str, worker_root: str, lane: u64, path_env: str
         return bazel.worker.Response { exit_code: 1, output: prep_err }
     }
 
-    let blood_abs = abs_path(execroot, parsed.blood)
     let std_store_abs = abs_path(execroot, parsed.std_store)
     let cmd = std.sys.command(blood_abs)
     std.sys.arg(mut cmd, "--db")
@@ -405,7 +433,7 @@ priv fn execute_action(execroot: str, worker_root: str, lane: u64, path_env: str
         let ld_dir: Option<str> = try std.path.parent(ld_abs)
         eff_path = rules_blood.host.prepend_path(ld_dir ?? "", eff_path, windows)
         if !windows && is_lld_path(ld_abs) {
-            let bin_dir = std.path.join(lane_root, "bin")
+            let bin_dir = std.path.join(slot_dir, "bin")
             if setup_lld_shim(bin_dir, ld_abs) {
                 eff_path = rules_blood.host.prepend_path(bin_dir, eff_path, windows)
                 overrides.push(("COMPILER_PATH", bin_dir))
@@ -448,6 +476,12 @@ priv fn execute_action(execroot: str, worker_root: str, lane: u64, path_env: str
     bazel.worker.Response { exit_code: 0, output: "" }
 }
 
+priv fn serve(execroot: str, worker_root: str, path_env: str, host_env: Vec<(str, str)>, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    bazel.worker.serve(args, LANES, |request: bazel.worker.Request| -> bazel.worker.Response {
+        execute_action(execroot, worker_root, path_env, host_env, request.arguments)
+    })
+}
+
 /// Run requests while holding `worker_root`'s owner lock, releasing it before returning because
 /// Windows cannot delete an open file.
 priv fn run_locked(execroot: str, worker_root: str, path_env: str, host_env: Vec<(str, str)>, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
@@ -457,9 +491,7 @@ priv fn run_locked(execroot: str, worker_root: str, path_env: str, host_env: Vec
             return 1u8
         }
     }
-    let status = bazel.worker.serve(args, LANES, |request: bazel.worker.Request| -> bazel.worker.Response {
-        execute_action(execroot, worker_root, request.lane, path_env, host_env, request.arguments)
-    })
+    let status = serve(execroot, worker_root, path_env, host_env, args)
     std.sys.Fs.close_quiet(move owner_lock)
     status
 }
@@ -473,6 +505,17 @@ pub fn main() -> u8 {
                 return 1u8
             }
         }
+        let path_env = std.sys.Env.var("PATH") ?? rules_blood.host.default_path(std.os.windows())
+        let host_env = std.sys.Env.vars()
+        let persistent = args.contains("--persistent_worker")
+        let now_ns = std.sys.Clock.wall().ns
+        if persistent {
+            if shared_root(execroot) is .Some(root) {
+                // Finish this before the first request, which may need a slot that is about to go.
+                let _ = sweep(std.path.join(root, "slots"), "", now_ns, UNUSED_AFTER_NS)
+                return serve(execroot, root, path_env, host_env, args)
+            }
+        }
 
         let tmp_dir = try { std.r#test.TempDir.with_prefix("rules_blood_worker_")? } catch {
             std.sys.IoError { kind, .. } => {
@@ -481,9 +524,6 @@ pub fn main() -> u8 {
             }
         }
         let worker_root = std.r#test.TempDir.keep(move tmp_dir)
-        let path_env = std.sys.Env.var("PATH") ?? rules_blood.host.default_path(std.os.windows())
-        let host_env = std.sys.Env.vars()
-        let persistent = args.contains("--persistent_worker")
         // Open before forking: on Linux, threads inherit the blocked mask that routes signals here.
         let watcher_opt: Option<std.sys.SignalWatcher> = try std.sys.Signals.open([.Term, .Int, .Hup])
         scope {
@@ -495,7 +535,8 @@ pub fn main() -> u8 {
             }
             let sweeper = fork {
                 if persistent {
-                    let _ = sweep_abandoned_roots(worker_root, std.sys.Clock.wall().ns)
+                    let base: Option<str> = try std.path.parent(worker_root)
+                    if base is .Some(dir) { let _ = sweep(dir, ".$ROOT_PREFIX", now_ns, STALE_AFTER_NS) }
                 }
             }
             match move watcher_opt {

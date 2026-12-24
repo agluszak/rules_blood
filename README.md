@@ -284,6 +284,8 @@ bazelisk build --@rules_blood//blood/settings:runner=blood //...
 bazelisk build --blood_runner=blood //...
 ```
 
+The caches are in `rules_blood_worker` in Bazel's output base, so they survive a worker that Bazel kills, such as after an error in another file. Those of a target that nobody has built for three days are removed. `bazel clean --expunge` removes them all.
+
 ## Build Settings and Output Groups
 
 | Flag | Default | Description |

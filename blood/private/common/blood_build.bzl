@@ -799,14 +799,16 @@ def register_blood_action(
     )
 
     if use_worker:
+        # Bazel replaces a worker whose tools differ. Only some actions need Clang, and Blood itself
+        # notices when Clang changes, so Clang is not a tool here.
         tools = depset(
             direct = [ctx.executable._blood_worker],
-            transitive = [env_info.toolchain.all_files, env_info.cc_tool_files],
+            transitive = [env_info.toolchain.all_files],
         )
         ctx.actions.run(
             executable = ctx.executable._blood_worker,
             arguments = [args],
-            inputs = inputs,
+            inputs = depset(transitive = [inputs, env_info.cc_tool_files]),
             tools = tools,
             outputs = outputs,
             mnemonic = mnemonic,
