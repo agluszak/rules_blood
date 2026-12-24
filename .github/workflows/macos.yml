@@ -1,0 +1,65 @@
+# Separate from CI because GitHub often has no free macOS runner. A release does not wait for it.
+name: macOS
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Export cache locations
+        shell: bash
+        run: |
+          echo "BAZELISK_HOME=$HOME/.cache/bazelisk" >> "$GITHUB_ENV"
+          echo "RULES_BLOOD_REPO_CACHE=$HOME/.cache/bazel-repo" >> "$GITHUB_ENV"
+
+      - name: Restore Bazel caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/bazel-disk
+            ~/.cache/bazel-repo
+            ~/.cache/bazelisk
+          key: bazel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'blood/private/versions.json', 'gazelle/MODULE.bazel', 'e2e/**/MODULE.bazel') }}
+          restore-keys: |
+            bazel-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install LLVM and LLD
+        run: |
+          brew install llvm lld
+          LLVM_PREFIX="$(brew --prefix llvm)"
+          LLD_PREFIX="$(brew --prefix lld)"
+          {
+            printf 'build --blood_cc=%s/bin/clang\n' "$LLVM_PREFIX"
+            printf 'build --@rules_blood//blood/settings:wasm_ld=%s/bin/wasm-ld\n' "$LLD_PREFIX"
+            printf 'build --@rules_blood//blood/settings:ld=%s/bin/ld.lld\n' "$LLD_PREFIX"
+          } > .bazelrc.user
+
+      - name: Build all targets
+        run: bazelisk --bazelrc=.github/workflows/ci.bazelrc build //...
+
+      - name: Run unit, analysis, rule, docs, and buildifier tests
+        run: bazelisk --bazelrc=.github/workflows/ci.bazelrc test //...
+
+      - name: Run tests under pure-Blood non-shell action runner
+        run: bazelisk --bazelrc=.github/workflows/ci.bazelrc test --blood_runner=blood //tests/simple_binary/... //tests/multi_package/...
+
+      - name: Run tests under multiplex persistent Blood worker
+        run: bazelisk --bazelrc=.github/workflows/ci.bazelrc test --blood_worker=true //blood/runfiles/... //blood/worker/... //tests/...
+
+      - name: Run rules_bazel_integration_test suite
+        run: bazelisk --bazelrc=.github/workflows/ci.bazelrc test //tests/integration:integration_tests
