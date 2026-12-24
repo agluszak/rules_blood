@@ -14,10 +14,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref_name }}${{ github.ref_name == 'main' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.ref_name != 'main' }}
 
-env:
-  BAZELISK_HOME: ${{ runner.os == 'macOS' && '/Users/runner/.cache/bazelisk' || '/home/runner/.cache/bazelisk' }}
-  RULES_BLOOD_REPO_CACHE: ${{ runner.os == 'macOS' && '/Users/runner/.cache/bazel-repo' || '/home/runner/.cache/bazel-repo' }}
-
 jobs:
   lint:
     name: Format & Docs
@@ -25,6 +21,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+
+      - name: Export cache locations
+        shell: bash
+        run: |
+          echo "BAZELISK_HOME=$HOME/.cache/bazelisk" >> "$GITHUB_ENV"
+          echo "RULES_BLOOD_REPO_CACHE=$HOME/.cache/bazel-repo" >> "$GITHUB_ENV"
 
       - name: Restore Bazel caches
         uses: actions/cache@v4
@@ -54,6 +56,12 @@ jobs:
           - macos-15
     steps:
       - uses: actions/checkout@v4
+
+      - name: Export cache locations
+        shell: bash
+        run: |
+          echo "BAZELISK_HOME=$HOME/.cache/bazelisk" >> "$GITHUB_ENV"
+          echo "RULES_BLOOD_REPO_CACHE=$HOME/.cache/bazel-repo" >> "$GITHUB_ENV"
 
       - name: Restore Bazel caches
         uses: actions/cache@v4
@@ -130,6 +138,12 @@ jobs:
             target: //tests/integration:integration_tests
     steps:
       - uses: actions/checkout@v4
+
+      - name: Export cache locations
+        shell: bash
+        run: |
+          echo "BAZELISK_HOME=$HOME/.cache/bazelisk" >> "$GITHUB_ENV"
+          echo "RULES_BLOOD_REPO_CACHE=$HOME/.cache/bazel-repo" >> "$GITHUB_ENV"
 
       - name: Restore Bazel caches
         uses: actions/cache@v4

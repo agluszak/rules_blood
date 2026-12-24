@@ -1,0 +1,5 @@
+self-hosted-runner:
+  # Newer than the runner labels known to actionlint.
+  labels:
+    - ubuntu-26.04
+    - ubuntu-26.04-arm
