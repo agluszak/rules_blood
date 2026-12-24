@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Export cache locations
         shell: bash
@@ -54,7 +54,7 @@ jobs:
           - ubuntu-26.04
           - ubuntu-26.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Export cache locations
         shell: bash
@@ -98,7 +98,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Paths inside the Blood SDK are about 200 characters long, so keep the prefix short.
       - name: Run Blood tests without a POSIX shell
@@ -156,7 +156,7 @@ jobs:
             label: all
             target: //tests/integration:integration_tests
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Export cache locations
         shell: bash
