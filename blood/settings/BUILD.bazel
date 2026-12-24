@@ -20,6 +20,8 @@ load(
 
 package(default_visibility = ["//visibility:public"])
 
+# `scope = "universal"` marks the settings that also apply to tools which run during the build.
+
 string_flag(
     name = "mode",
     build_setting_default = "auto",
@@ -63,21 +65,25 @@ string_flag(
 string_flag(
     name = "cc",
     build_setting_default = "",
+    scope = "universal",
 )
 
 string_flag(
     name = "wasm_ld",
     build_setting_default = "",
+    scope = "universal",
 )
 
 string_flag(
     name = "ld",
     build_setting_default = "",
+    scope = "universal",
 )
 
 string_flag(
     name = "musl_sysroot",
     build_setting_default = "",
+    scope = "universal",
 )
 
 bool_flag(
@@ -88,11 +94,13 @@ bool_flag(
 bool_flag(
     name = "use_worker",
     build_setting_default = False,
+    scope = "universal",
 )
 
 string_flag(
     name = "runner",
     build_setting_default = "sh",
+    scope = "universal",
     values = RUNNER_VALUES,
 )
 
@@ -100,6 +108,7 @@ string_flag(
 bool_setting(
     name = "bootstrapped",
     build_setting_default = True,
+    scope = "universal",
     visibility = ["//blood:__subpackages__"],
 )
 

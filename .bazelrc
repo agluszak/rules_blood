@@ -6,6 +6,9 @@ common --test_output=errors
 # Strict Bazel 9 hygiene
 common --incompatible_disallow_empty_glob=false
 
+# The default since Bazel 11: tools see only the flags with `scope = "universal"`.
+common --incompatible_exclude_starlark_flags_from_exec_config
+
 # Build mode flag aliases
 common --flag_alias=blood_mode=//blood/settings:mode
 common --flag_alias=blood_opt=//blood/settings:opt

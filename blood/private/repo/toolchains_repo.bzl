@@ -52,6 +52,7 @@ string_flag(
     name = "version",
     values = {versions},
     build_setting_default = {default_version},
+    scope = "universal",
     visibility = ["//visibility:public"],
 )
 """.format(
